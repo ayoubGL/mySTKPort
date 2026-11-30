@@ -1,0 +1,51 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+apps/web/.playwright/
+playwright-report/
+test-results/
+
+# Local data and backups
+data/*
+!data/.gitkeep
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+backups/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Generated ephemeral files
+apps/api/.coverage
+apps/web/coverage/
+tmp/
+.artifacts/

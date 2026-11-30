@@ -1,0 +1,46 @@
+name: dividend-compass
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env.production
+    environment:
+      DATABASE_URL: sqlite:////srv/data/dividend_compass.db
+      API_HOST: 0.0.0.0
+      AUTO_MIGRATE: "true"
+    volumes:
+      - dividend_compass_data:/srv/data
+    ports:
+      - "127.0.0.1:8100:8000"
+    networks:
+      - dividend_compass
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: /compass-demo/api
+        NEXT_BASE_PATH: /compass-demo
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NEXT_BASE_PATH: /compass-demo
+    ports:
+      - "127.0.0.1:3100:3000"
+    networks:
+      - dividend_compass
+
+volumes:
+  dividend_compass_data:
+    name: dividend_compass_data
+
+networks:
+  dividend_compass:
+    name: dividend_compass_network

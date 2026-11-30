@@ -1,0 +1,15 @@
+# Example Caddy site block for serving Dividend Compass under a path prefix on an
+# existing domain. Replace the host with your own domain.
+your-domain.example.com {
+    encode zstd gzip
+    redir /compass-demo /compass-demo/ 308
+    handle /compass-demo/api/* {
+        uri strip_prefix /compass-demo
+        reverse_proxy 127.0.0.1:8100 {
+            flush_interval -1
+        }
+    }
+    handle /compass-demo/* {
+        reverse_proxy 127.0.0.1:3100
+    }
+}
