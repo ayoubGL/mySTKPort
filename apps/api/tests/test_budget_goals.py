@@ -119,3 +119,15 @@ def test_set_payday_validates_and_resets(db: Session) -> None:
     out = bs.set_payday(db, {"month": "2026-12", "date": None})
     dec = next(m for m in out["months"] if m["month"] == "2026-12")
     assert dec["starts_on"] == "2026-12-26" and not dec["pay_overridden"]
+
+
+def test_moving_payday_back_keeps_balance_check(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = bs.save_category(db, {"name": "Pot", "type": "savings", "amount": "1000"})
+    pot = out["categories"][0]["id"]
+    bs.set_checkpoint(db, {"balances": {pot: "33000"}})  # filed under 2026-12
+    monkeypatch.setattr(bs, "current_month", lambda *a, **k: "2026-11")
+    bs.set_payday(db, {"day": 26})
+    assert bs._load(db)["checkpoint"]["month"] == "2026-11"
+    assert bs.checkpoint_total(db) == ("2026-11", Decimal("33000.00"))

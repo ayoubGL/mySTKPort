@@ -888,8 +888,18 @@ def set_payday(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
             data["paydays"][key] = chosen.isoformat()
         else:
             data["paydays"].pop(key, None)
+    _clamp_checkpoint(data)
     _save(db, data)
     return build_budget(db)
+
+
+def _clamp_checkpoint(data: dict[str, Any]) -> None:
+    """A balance check can't belong to a month that hasn't started. When the payday
+    moves the current month back, the check moves with it."""
+    checkpoint = data.get("checkpoint")
+    now = current_month(data)
+    if checkpoint and checkpoint["month"] > now:
+        checkpoint["month"] = now
 
 
 def today_month(db: Session) -> str:

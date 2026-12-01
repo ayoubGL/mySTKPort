@@ -179,7 +179,7 @@ def build_money(db: Session) -> dict[str, Any]:
         else:
             income = spending = saved = ZERO
             source = None
-        if checkpoint is not None and key == checkpoint[0]:
+        if checkpoint is not None and key == min(checkpoint[0], keys[-1]):
             # A balance check replaces the computed cash with what is really there.
             cash = checkpoint[1]
         rows.append(
