@@ -17,6 +17,7 @@ from app.api.schemas import (
     ResolveImportRowRequest,
 )
 from app.db import get_db
+from app.services import nordnet_import_service as nordnet
 from app.services.import_service import (
     ImportProblem,
     commit_import,
@@ -45,6 +46,34 @@ def _raise(exc: ImportProblem) -> None:
 @router.get("", response_model=list[ImportBatchOut])
 def imports(db: Session = Depends(get_db)) -> list[ImportBatchOut]:
     return list_batches(db)
+
+
+@router.post("/nordnet/preview")
+async def nordnet_preview(
+    file: UploadFile = File(...), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    """Check a Nordnet transactions export against Nordnet's own balances."""
+    data = await file.read(8 * 1024 * 1024 + 1)
+    try:
+        return nordnet.preview(db, data, file.filename or "nordnet.csv")
+    except nordnet.NordnetImportProblem as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post("/nordnet/commit")
+async def nordnet_commit(
+    file: UploadFile = File(...),
+    replace_manual: bool = Form(default=False),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Add the new rows of a Nordnet export (rows seen before are skipped)."""
+    data = await file.read(8 * 1024 * 1024 + 1)
+    try:
+        return nordnet.commit(
+            db, data, file.filename or "nordnet.csv", replace_manual=replace_manual
+        )
+    except nordnet.NordnetImportProblem as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 @router.post("/preview", response_model=ImportPreviewOut)

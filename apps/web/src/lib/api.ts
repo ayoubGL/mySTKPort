@@ -52,8 +52,7 @@ export type AuthStatus = components["schemas"]["AuthStatusOut"];
 export type LoginResult = components["schemas"]["LoginOut"];
 export type AssistantStatus = components["schemas"]["AssistantStatusOut"];
 export type AssistantConversation = components["schemas"]["AssistantConversationOut"];
-export type AssistantConversationDetail =
-  components["schemas"]["AssistantConversationDetailOut"];
+export type AssistantConversationDetail = components["schemas"]["AssistantConversationDetailOut"];
 export type AssistantMessage = components["schemas"]["AssistantMessageOut"];
 export type AssistantCitation = components["schemas"]["AssistantCitationOut"];
 export type AssistantToolCall = components["schemas"]["AssistantToolCallOut"];
@@ -70,7 +69,6 @@ export type HistoryScorecard = components["schemas"]["HistoryScorecardOut"];
 export type HistoryOutcomePeriod = components["schemas"]["HistoryOutcomePeriodOut"];
 export type HistorySnapshots = components["schemas"]["HistorySnapshotsOut"];
 export type BackupFile = components["schemas"]["BackupFileOut"];
-
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000/api";
 
@@ -311,16 +309,25 @@ export const api = {
       };
       accounts: Account[];
     }>("/data/status"),
-  refreshData: () =>
-    request<DataRefresh>("/data/refresh", { method: "POST" }),
+  refreshData: () => request<DataRefresh>("/data/refresh", { method: "POST" }),
   previewImport: (file: File, accountId?: number) => {
     const form = new FormData();
     form.append("file", file);
     if (accountId) form.append("account_id", String(accountId));
     return request<ImportPreview>("/imports/preview", { method: "POST", body: form });
   },
-  importPreview: (batchId: number) =>
-    request<ImportPreview>(`/imports/${batchId}/preview`),
+  nordnetPreview: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<NordnetPreview>("/imports/nordnet/preview", { method: "POST", body: form });
+  },
+  nordnetCommit: (file: File, replaceManual: boolean) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("replace_manual", String(replaceManual));
+    return request<NordnetCommit>("/imports/nordnet/commit", { method: "POST", body: form });
+  },
+  importPreview: (batchId: number) => request<ImportPreview>(`/imports/${batchId}/preview`),
   remapImport: (batchId: number, payload: ImportRemapRequest) =>
     request<ImportPreview>(`/imports/${batchId}/remap`, {
       method: "POST",
@@ -422,8 +429,7 @@ export const api = {
     request<Goal>("/goals", { method: "POST", body: JSON.stringify(payload) }),
   updateGoal: (id: number, payload: Record<string, unknown>) =>
     request<Goal>(`/goals/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  deleteGoal: (id: number) =>
-    request<{ deleted: number }>(`/goals/${id}`, { method: "DELETE" }),
+  deleteGoal: (id: number) => request<{ deleted: number }>(`/goals/${id}`, { method: "DELETE" }),
   journal: (params?: { limit?: number; tag?: string }) => {
     const search = new URLSearchParams();
     if (params?.limit) search.set("limit", String(params.limit));
@@ -469,10 +475,7 @@ export const api = {
     request<AssistantConversation[]>(`/assistant/conversations?limit=${limit}`),
   assistantConversation: (id: number) =>
     request<AssistantConversationDetail>(`/assistant/conversations/${id}`),
-  updateAssistantConversation: (
-    id: number,
-    payload: { title?: string; archived?: boolean },
-  ) =>
+  updateAssistantConversation: (id: number, payload: { title?: string; archived?: boolean }) =>
     request<AssistantConversation>(`/assistant/conversations/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -488,13 +491,7 @@ export const api = {
     conversationId: number,
     handler: AssistantStreamHandler,
     signal?: AbortSignal,
-  ) =>
-    streamSSE(
-      `/assistant/conversations/${conversationId}/regenerate`,
-      {},
-      handler,
-      signal,
-    ),
+  ) => streamSSE(`/assistant/conversations/${conversationId}/regenerate`, {}, handler, signal),
   assistantChat: (
     payload: AssistantChatRequest,
     handler: AssistantStreamHandler,
@@ -516,24 +513,76 @@ export const api = {
   backups: () => request<BackupFile[]>("/backups"),
   createBackup: () => request<BackupFile>("/backups", { method: "POST" }),
   restoreBackup: (filename: string) =>
-    request<{ restored: string; safety_backup: string; message: string; restart_recommended: string }>(
-      "/backups/restore",
-      {
-        method: "POST",
-        body: JSON.stringify({ filename, confirm: true }),
-      },
-    ),
+    request<{
+      restored: string;
+      safety_backup: string;
+      message: string;
+      restart_recommended: string;
+    }>("/backups/restore", {
+      method: "POST",
+      body: JSON.stringify({ filename, confirm: true }),
+    }),
   assistantMonthlyReview: (
     payload: { page_context?: string | null },
     handler: AssistantStreamHandler,
     signal?: AbortSignal,
-  ) =>
-    streamSSE(
-      "/assistant/monthly-review",
-      payload as Record<string, unknown>,
-      handler,
-      signal,
-    ),
+  ) => streamSSE("/assistant/monthly-review", payload as Record<string, unknown>, handler, signal),
+};
+
+export type NordnetPreview = {
+  format: "nordnet";
+  filename: string;
+  portfolio: string | null;
+  account: { id: number; name: string } | null;
+  rows: number;
+  new: number;
+  already_imported: number;
+  first_import: boolean;
+  manual_count: number;
+  date_from: string | null;
+  date_to: string | null;
+  by_type: Record<string, number>;
+  cash: {
+    opening: string | null;
+    replayed: string | null;
+    nordnet: string | null;
+    matches: boolean;
+  };
+  holdings: {
+    isin: string;
+    name: string;
+    quantity: string;
+    nordnet_quantity: string | null;
+    matches: boolean;
+  }[];
+  holdings_match: boolean;
+  instruments: {
+    isin: string | null;
+    name: string | null;
+    known: boolean;
+    ticker: string | null;
+  }[];
+  problems: string[];
+  warnings: string[];
+  recent: {
+    date: string;
+    type: string;
+    name: string | null;
+    quantity: string | null;
+    amount: string | null;
+  }[];
+};
+
+export type NordnetCommit = {
+  batch_id: number;
+  account: { id: number; name: string };
+  imported: number;
+  skipped: number;
+  removed_manual: number;
+  backup: string | null;
+  new_instruments: { ticker: string; name: string }[];
+  cash: { nordnet: string | null; matches: boolean };
+  note: string | null;
 };
 
 export function errorMessage(error: unknown): string {
