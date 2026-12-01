@@ -9,6 +9,7 @@ deterministically; insights are plain rule-based observations, never advice.
 
 from __future__ import annotations
 
+import calendar
 import uuid
 from datetime import date
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
@@ -73,8 +74,28 @@ def months_between(first: str, last: str) -> list[str]:
     return out
 
 
-def current_month() -> str:
-    return month_key(date.today())
+def pay_date(data: dict[str, Any], key: str) -> date:
+    """The day the salary for month `key` arrives: a per-month override (e.g. a bank
+    holiday moves it to the 27th) or the usual payday clamped to the month's length."""
+    override = (data.get("paydays") or {}).get(key)
+    if override:
+        return date.fromisoformat(override)
+    year, month = (int(p) for p in key.split("-"))
+    day = min(int(data.get("payday") or 1), calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def current_month(data: dict[str, Any] | None = None, today: date | None = None) -> str:
+    """The budget month you are living in. A month starts when its salary arrives, so
+    with payday 26 the "November" month runs from 26 Nov until December's salary."""
+    today = today or date.today()
+    key = month_key(today)
+    if data is None:
+        return key
+    for candidate in (add_months(key, 1), key):
+        if today >= pay_date(data, candidate):
+            return candidate
+    return add_months(key, -1)
 
 
 def _load(db: Session) -> dict[str, Any]:
@@ -84,6 +105,8 @@ def _load(db: Session) -> dict[str, Any]:
     data.setdefault("income", {})
     data.setdefault("categories", [])
     data.setdefault("goals", [])
+    data.setdefault("payday", 1)
+    data.setdefault("paydays", {})
     return data
 
 
@@ -123,7 +146,7 @@ def category_series(category: dict[str, Any], keys: list[str]) -> dict[str, Deci
     balance_text = category.get("debt_balance")
     if category.get("type") == "debt" and balance_text not in (None, ""):
         remaining = _dec(balance_text)
-        as_of = category.get("debt_as_of") or current_month()
+        as_of = category.get("debt_as_of") or month_key(date.today())
         for key in keys:
             if key < as_of:
                 continue
@@ -134,7 +157,7 @@ def category_series(category: dict[str, Any], keys: list[str]) -> dict[str, Deci
 
 
 def _range(data: dict[str, Any], *, ahead: int = 12) -> list[str]:
-    now = current_month()
+    now = current_month(data)
     starts = [c.get("start") for c in data["categories"] if c.get("start")]
     explicit = [k for c in data["categories"] for k in (c.get("overrides") or {})]
     explicit += list((data.get("income") or {}).keys())
@@ -206,7 +229,7 @@ def _goal_saved(
 def all_series(data: dict[str, Any], keys: list[str]) -> dict[str, dict[str, Decimal]]:
     """Every category's amounts per month, with goal-linked pots capped at the target."""
     series = {c["id"]: category_series(c, keys) for c in data["categories"]}
-    now = current_month()
+    now = current_month(data)
     checkpoint = data.get("checkpoint")
     open_from = _first_open_month(now, checkpoint)
     for goal in data.get("goals") or []:
@@ -549,7 +572,7 @@ def _label(key: str) -> str:
 def build_budget(db: Session) -> dict[str, Any]:
     data = _load(db)
     keys = _range(data)
-    now = current_month()
+    now = current_month(data)
     if now not in keys:
         keys = sorted({*keys, now})
     series = all_series(data, keys)
@@ -566,6 +589,8 @@ def build_budget(db: Session) -> dict[str, Any]:
                 "month": key,
                 "is_past": key < now,
                 "is_current": key == now,
+                "starts_on": pay_date(data, key).isoformat(),
+                "pay_overridden": key in (data.get("paydays") or {}),
                 "income": str(money(income)),
                 "income_overridden": key in (data.get("income") or {}),
                 "allocated": str(money(totals[key])),
@@ -604,6 +629,8 @@ def build_budget(db: Session) -> dict[str, Any]:
 
     return {
         "current_month": now,
+        "today": date.today().isoformat(),
+        "payday": int(data.get("payday") or 1),
         "months": months,
         "goals": goals,
         "types": [{"id": t, "label": TYPE_LABELS[t]} for t in TYPES],
@@ -621,7 +648,7 @@ def build_budget(db: Session) -> dict[str, Any]:
 def invest_amount(db: Session, key: str | None = None) -> Decimal | None:
     """Planned monthly amount for categories flagged as stock investing."""
     data = _load(db)
-    key = key or current_month()
+    key = key or current_month(data)
     flagged = [c for c in data["categories"] if c.get("invest")]
     if not flagged:
         return None
@@ -690,7 +717,7 @@ def save_category(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     amount = _dec(payload.get("amount"))
     if amount < 0:
         raise BudgetProblem("Use a positive amount.")
-    start = month_key(payload.get("start") or current_month())
+    start = month_key(payload.get("start") or current_month(data))
     end = month_key(payload["end"]) if payload.get("end") else None
     if end and end < start:
         raise BudgetProblem("The end month is before the start month.")
@@ -715,7 +742,7 @@ def save_category(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         else None,
     }
     if ctype == "debt" and fields["debt_balance"] is not None:
-        fields["debt_as_of"] = current_month()
+        fields["debt_as_of"] = current_month(data)
     category_id = payload.get("id")
     if category_id:
         category = _find(data, str(category_id))
@@ -735,7 +762,7 @@ def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     if target <= 0:
         raise BudgetProblem("The target must be a positive amount.")
     target_date = month_key(payload["target_date"]) if payload.get("target_date") else None
-    if target_date and target_date < current_month():
+    if target_date and target_date < current_month(data):
         raise BudgetProblem("Pick a date from this month on.")
     start_balance = _dec(payload.get("start_balance"))
     if start_balance < 0:
@@ -752,11 +779,11 @@ def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         if goal is None:
             raise BudgetProblem("Goal not found.", status_code=404)
         if _dec(goal.get("start_balance")) != start_balance:
-            fields["balance_as_of"] = current_month()
+            fields["balance_as_of"] = current_month(data)
         goal.update(fields)
     else:
         data["goals"].append(
-            {"id": uuid.uuid4().hex[:10], "balance_as_of": current_month(), **fields}
+            {"id": uuid.uuid4().hex[:10], "balance_as_of": current_month(data), **fields}
         )
     _save(db, data)
     return build_budget(db)
@@ -786,7 +813,7 @@ def set_cell(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     """Change one month's amount. scope='month' overrides that month only;
     scope='onward' changes the default from that month on (keeping history)."""
     data = _load(db)
-    key = month_key(payload.get("month") or current_month())
+    key = month_key(payload.get("month") or current_month(data))
     value = _dec(payload.get("amount"))
     if value < 0:
         raise BudgetProblem("Use a positive amount.")
@@ -837,6 +864,41 @@ def set_cell(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
             category["end"] = None
     _save(db, data)
     return build_budget(db)
+
+
+def set_payday(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    """{"day": 26} sets the usual payday; {"month": "2026-12", "date": "2026-12-27"}
+    moves one month's salary date; {"month": ..., "date": null} resets it."""
+    data = _load(db)
+    if "day" in payload:
+        try:
+            day = int(payload["day"])
+        except (TypeError, ValueError) as exc:
+            raise BudgetProblem("Payday must be a day of the month.") from exc
+        if not 1 <= day <= 31:
+            raise BudgetProblem("Payday must be between 1 and 31.")
+        data["payday"] = day
+    if payload.get("month"):
+        key = month_key(payload["month"])
+        if payload.get("date"):
+            try:
+                chosen = date.fromisoformat(str(payload["date"]))
+            except ValueError as exc:
+                raise BudgetProblem("That isn't a valid date.") from exc
+            usual = pay_date({"payday": data["payday"]}, key)
+            if abs((chosen - usual).days) > 20:
+                raise BudgetProblem(
+                    f"Pick a date close to the usual payday ({usual.strftime('%-d %b')})."
+                )
+            data["paydays"][key] = chosen.isoformat()
+        else:
+            data["paydays"].pop(key, None)
+    _save(db, data)
+    return build_budget(db)
+
+
+def today_month(db: Session) -> str:
+    return current_month(_load(db))
 
 
 def set_income_default(db: Session, amount: Any) -> dict[str, Any]:
@@ -905,7 +967,7 @@ def set_checkpoint(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     """Record real pot balances. Past months stay as history; from this month on the
     pots (and wealth) count from these amounts."""
     data = _load(db)
-    key = month_key(payload.get("month") or current_month())
+    key = month_key(payload.get("month") or current_month(data))
     pots = [c for c in data["categories"] if c.get("type") == "savings" and not c.get("invest")]
     raw = payload.get("balances") or {}
     balances: dict[str, str] = {}

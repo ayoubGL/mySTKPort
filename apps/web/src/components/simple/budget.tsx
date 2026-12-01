@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  Banknote,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -21,8 +22,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Money } from "@/components/common/money";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DayCalendar, MonthPicker, Popover, formatIsoDate } from "@/components/ui/date-picker";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Input, Label } from "@/components/ui/input";
+import { Input, Label, Select } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api";
 import {
@@ -201,6 +203,88 @@ export function Insights({ items }: { items: BudgetInsight[] }) {
   );
 }
 
+/* ------------------------------------------------------------------ payday */
+
+function usualPayDate(month: string, payday: number) {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const day = Math.min(payday, new Date(y, m, 0).getDate());
+  return `${month}-${String(day).padStart(2, "0")}`;
+}
+
+function dayBefore(iso: string) {
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  const prev = new Date(y, m - 1, d - 1, 12);
+  return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}-${String(prev.getDate()).padStart(2, "0")}`;
+}
+
+/** "26 Nov – 26 Dec · This month" plus a salary-date chip to move this month's payday. */
+function PaydayControl({ data, index }: { data: BudgetPayload; index: number }) {
+  const info = data.months[index]!;
+  const next = data.months[index + 1];
+  const wrap = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const pay = useBudgetMutation(budgetApi.setPayday);
+  const usual = usualPayDate(info.month, data.payday);
+  const status = info.is_current ? "This month" : info.is_past ? "What happened" : "Plan";
+  const range = next
+    ? `${formatIsoDate(info.starts_on)} – ${formatIsoDate(dayBefore(next.starts_on))}`
+    : `from ${formatIsoDate(info.starts_on)}`;
+
+  return (
+    <div ref={wrap} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="focus-ring rounded-md px-1 text-[10.5px] text-muted-2 transition-colors hover:text-accent"
+        title="Your month starts when the salary arrives. Click to change."
+      >
+        {data.payday === 1 && !info.pay_overridden ? status : `${range} · ${status}`}
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={wrap} align="center">
+        <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-foreground">
+          <Banknote className="size-3.5 text-accent" />
+          {monthLabel(info.month, "long")} salary arrives
+        </div>
+        <DayCalendar
+          value={info.starts_on}
+          highlight={usual}
+          initialMonth={info.month}
+          onChange={(iso) => pay.mutate({ month: info.month, date: iso === usual ? null : iso })}
+        />
+        <div className="mt-3 space-y-2 border-t border-border pt-3">
+          <label className="flex items-center justify-between gap-3 text-[12px] text-foreground-soft">
+            Usually on the
+            <Select
+              value={data.payday}
+              onChange={(e) => pay.mutate({ day: Number(e.target.value) })}
+              className="h-8 w-[76px] rounded-lg px-2.5 text-[12px]"
+            >
+              {Array.from({ length: 31 }).map((_, i) => (
+                <option key={i + 1} value={i + 1}>
+                  {i + 1}.
+                </option>
+              ))}
+            </Select>
+          </label>
+          {info.pay_overridden ? (
+            <button
+              type="button"
+              onClick={() => pay.mutate({ month: info.month, date: null })}
+              className="focus-ring text-[11.5px] font-medium text-accent hover:underline"
+            >
+              Reset to the usual {formatIsoDate(usual)}
+            </button>
+          ) : null}
+          <p className="max-w-[236px] text-[11px] leading-relaxed text-muted-2">
+            The month starts at 00:00 on this day. Until then it stays a plan.
+          </p>
+          {pay.isError ? <p className="text-[11px] text-danger">{errorMessage(pay.error)}</p> : null}
+        </div>
+      </Popover>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ month view */
 
 export function MonthView({
@@ -246,13 +330,11 @@ export function MonthView({
           >
             <ChevronLeft />
           </Button>
-          <div className="min-w-[150px] text-center">
+          <div className="min-w-[170px] text-center">
             <div className="text-[16px] font-semibold tracking-[-0.02em] text-foreground">
               {monthLabel(month, "long")}
             </div>
-            <div className="text-[10.5px] text-muted-2">
-              {info.is_current ? "This month" : info.is_past ? "What happened" : "Plan"}
-            </div>
+            <PaydayControl data={data} index={idx} />
           </div>
           <Button
             variant="ghost"
@@ -302,6 +384,13 @@ export function MonthView({
         </div>
       </div>
 
+      {!info.is_past && !info.is_current ? (
+        <div className="mx-5 mt-4 flex items-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12px] text-muted sm:mx-6">
+          <Banknote className="size-3.5 shrink-0 text-muted-2" />
+          This is the plan. Nothing here counts toward your pots or wealth until the salary
+          arrives on {formatIsoDate(info.starts_on, true)}.
+        </div>
+      ) : null}
       {income > 0 ? (
         <div className="px-5 pt-4 sm:px-6">
           <div className="flex h-2.5 overflow-hidden rounded-full bg-border/60">
@@ -796,11 +885,11 @@ export function CategoryDialog({
             </div>
             <div>
               <Label htmlFor="c-start">From</Label>
-              <Input id="c-start" type="month" value={form.start ?? ""} onChange={(e) => set("start", e.target.value || null)} />
+              <MonthPicker id="c-start" value={form.start} onChange={(v) => set("start", v)} placeholder="Now" clearable={false} />
             </div>
             <div>
               <Label htmlFor="c-end">Until</Label>
-              <Input id="c-end" type="month" value={form.end ?? ""} onChange={(e) => set("end", e.target.value || null)} />
+              <MonthPicker id="c-end" value={form.end} onChange={(v) => set("end", v)} placeholder="No end" min={form.start ?? undefined} align="end" />
             </div>
           </div>
 
@@ -853,7 +942,7 @@ export function CategoryDialog({
                   </div>
                   <div>
                     <Label htmlFor="c-tdate">By</Label>
-                    <Input id="c-tdate" type="month" value={form.target_date ?? ""} onChange={(e) => set("target_date", e.target.value || null)} />
+                    <MonthPicker id="c-tdate" value={form.target_date} onChange={(v) => set("target_date", v)} placeholder="Any time" min={currentMonth} />
                   </div>
                   <div>
                     <Label htmlFor="c-bal">Had before</Label>
@@ -975,10 +1064,12 @@ function GoalHint({
 export function GoalDialog({
   open,
   goal,
+  minMonth,
   onOpenChange,
 }: {
   open: boolean;
   goal: BudgetGoal | null;
+  minMonth: string;
   onOpenChange: (open: boolean) => void;
 }) {
   const save = useBudgetMutation(budgetApi.saveGoal);
@@ -1031,7 +1122,7 @@ export function GoalDialog({
             </div>
             <div>
               <Label htmlFor="g-date">By</Label>
-              <Input id="g-date" type="month" value={form.target_date ?? ""} onChange={(e) => set("target_date", e.target.value || null)} />
+              <MonthPicker id="g-date" value={form.target_date} onChange={(v) => set("target_date", v)} placeholder="Any time" min={minMonth} />
             </div>
             <div>
               <Label htmlFor="g-bal">Already saved</Label>
@@ -1204,7 +1295,7 @@ export function GoalsCard({
           })}
         </ul>
       )}
-      <GoalDialog open={dialog.open} goal={dialog.goal} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
+      <GoalDialog open={dialog.open} goal={dialog.goal} minMonth={data.current_month} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
     </Card>
   );
 }

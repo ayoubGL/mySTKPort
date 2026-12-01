@@ -163,6 +163,11 @@ def delete_budget_goal(goal_id: str, db: Session = Depends(get_db)) -> dict[str,
     return _budget(lambda: budget_service.delete_goal(db, goal_id))
 
 
+@router.put("/budget/payday")
+def set_payday(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _budget(lambda: budget_service.set_payday(db, payload))
+
+
 @router.put("/budget/cell")
 def set_cell(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
     return _budget(lambda: budget_service.set_cell(db, payload))

@@ -5,15 +5,14 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from sqlalchemy.orm import Session
-
 from app.models import Setting
 from app.services import budget_service as bs
+from sqlalchemy.orm import Session
 
 
 @pytest.fixture()
 def db(seeded_db: Session, monkeypatch: pytest.MonkeyPatch) -> Session:
-    monkeypatch.setattr(bs, "current_month", lambda: "2026-12")
+    monkeypatch.setattr(bs, "current_month", lambda *a, **k: "2026-12")
     row = seeded_db.get(Setting, bs.BUDGET_KEY)
     if row is not None:
         seeded_db.delete(row)
@@ -83,7 +82,7 @@ def test_payoff_note_only_near_the_end(db: Session, monkeypatch: pytest.MonkeyPa
     )
 
     def titles(month: str) -> list[str]:
-        monkeypatch.setattr(bs, "current_month", lambda: month)
+        monkeypatch.setattr(bs, "current_month", lambda *a, **k: month)
         return [i["title"] for i in bs.build_budget(db)["insights"] if "Klarna" in i["title"]]
 
     assert titles("2026-12") == []
@@ -91,3 +90,33 @@ def test_payoff_note_only_near_the_end(db: Session, monkeypatch: pytest.MonkeyPa
     assert titles("2027-10") == ["Klarna is paid off after Nov 2027"]
     assert titles("2027-12") == ["Klarna is paid off"]
     assert titles("2028-01") == []
+
+
+def test_budget_month_starts_on_payday() -> None:
+    from datetime import date
+
+    data = {"payday": 26, "paydays": {"2026-12": "2026-12-27"}}
+    assert bs.current_month(data, date(2026, 11, 25)) == "2026-10"
+    assert bs.current_month(data, date(2026, 11, 26)) == "2026-11"
+    assert bs.current_month(data, date(2026, 12, 1)) == "2026-11"
+    assert bs.current_month(data, date(2026, 12, 26)) == "2026-11"  # Dec salary comes the 27th
+    assert bs.current_month(data, date(2026, 12, 27)) == "2026-12"
+    assert bs.current_month(data, date(2027, 2, 25)) == "2027-01"
+    assert bs.current_month(data, date(2027, 2, 26)) == "2027-02"
+    # Payday after the month's last day falls on the last day.
+    assert bs.current_month({"payday": 31}, date(2027, 2, 28)) == "2027-02"
+    # Default payday 1 keeps calendar months.
+    assert bs.current_month({}, date(2026, 12, 1)) == "2026-12"
+
+
+def test_set_payday_validates_and_resets(db: Session) -> None:
+    out = bs.set_payday(db, {"day": 26})
+    assert out["payday"] == 26
+    out = bs.set_payday(db, {"month": "2026-12", "date": "2026-12-27"})
+    dec = next(m for m in out["months"] if m["month"] == "2026-12")
+    assert dec["starts_on"] == "2026-12-27" and dec["pay_overridden"]
+    with pytest.raises(bs.BudgetProblem):
+        bs.set_payday(db, {"month": "2026-12", "date": "2027-02-01"})
+    out = bs.set_payday(db, {"month": "2026-12", "date": None})
+    dec = next(m for m in out["months"] if m["month"] == "2026-12")
+    assert dec["starts_on"] == "2026-12-26" and not dec["pay_overridden"]

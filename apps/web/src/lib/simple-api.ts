@@ -175,6 +175,8 @@ export type BudgetMonth = {
   month: string;
   is_past: boolean;
   is_current: boolean;
+  starts_on: string;
+  pay_overridden: boolean;
   income: string;
   income_overridden: boolean;
   allocated: string;
@@ -245,6 +247,8 @@ export type BudgetInsight = { tone: "good" | "info" | "warn" | "bad"; title: str
 
 export type BudgetPayload = {
   current_month: string;
+  today: string;
+  payday: number;
   months: BudgetMonth[];
   types: { id: BudgetType; label: string }[];
   income_default: string;
@@ -285,6 +289,8 @@ export const budgetApi = {
     request<BudgetPayload>(`/budget/category/${id}`, { method: "DELETE" }),
   saveGoal: (payload: GoalInput) => request<BudgetPayload>("/budget/goal", json("PUT", payload)),
   deleteGoal: (id: string) => request<BudgetPayload>(`/budget/goal/${id}`, { method: "DELETE" }),
+  setPayday: (payload: { day?: number; month?: string; date?: string | null }) =>
+    request<BudgetPayload>("/budget/payday", json("PUT", payload)),
   setCell: (payload: {
     category_id: string;
     month: string;

@@ -140,7 +140,7 @@ def _investment_series(
 def build_money(db: Session) -> dict[str, Any]:
     data = _load(db)
     months: dict[str, dict[str, Any]] = data["months"]
-    now_key = _current_key()
+    now_key = budget_service.today_month(db)
     first = data.get("start_month") or (min(months) if months else None)
     if first is None:
         year, month = date.today().year, date.today().month
@@ -301,7 +301,7 @@ def build_money(db: Session) -> dict[str, Any]:
 
 def save_month(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     data = _load(db)
-    key = _month_key(str(payload.get("month") or _current_key()))
+    key = _month_key(str(payload.get("month") or budget_service.today_month(db)))
     categories = {
         str(k): str(_dec(v)) for k, v in (payload.get("categories") or {}).items() if _dec(v) != 0
     }
