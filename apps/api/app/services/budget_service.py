@@ -650,6 +650,14 @@ def invest_amount(db: Session, key: str | None = None) -> Decimal | None:
     return sum((_planned(c, key) for c in flagged), ZERO)
 
 
+def goal_opening_cash(db: Session) -> Decimal:
+    """Money goals already had when they were created ("already saved") that is not yet
+    part of a balance check. It is real cash, so it counts towards wealth."""
+    data = _load(db)
+    checkpoint = data.get("checkpoint")
+    return sum((_goal_base(g, _goal_links(data, g["id"]), checkpoint) for g in data["goals"]), ZERO)
+
+
 def checkpoint_total(db: Session) -> tuple[str, Decimal] | None:
     """(month, total cash in pots + other savings) from the last balance check."""
     checkpoint = _load(db).get("checkpoint")

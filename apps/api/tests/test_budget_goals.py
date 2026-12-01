@@ -131,3 +131,12 @@ def test_moving_payday_back_keeps_balance_check(
     bs.set_payday(db, {"day": 26})
     assert bs._load(db)["checkpoint"]["month"] == "2026-11"
     assert bs.checkpoint_total(db) == ("2026-11", Decimal("33000.00"))
+
+
+def test_goal_already_saved_counts_towards_wealth(db: Session) -> None:
+    from app.services import money_service
+
+    before = Decimal(money_service.build_money(db)["wealth_now"])
+    bs.save_goal(db, {"name": "Bike", "target": "30000", "start_balance": "4000"})
+    after = Decimal(money_service.build_money(db)["wealth_now"])
+    assert after - before == Decimal(4000)

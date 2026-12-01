@@ -157,7 +157,8 @@ def build_money(db: Session) -> dict[str, Any]:
     flows = budget_service.monthly_flows(db, keys)
     checkpoint = budget_service.checkpoint_total(db)
 
-    cash = _dec(data["start_savings"])
+    goal_cash = budget_service.goal_opening_cash(db)
+    cash = _dec(data["start_savings"]) + goal_cash
     rows: list[dict[str, Any]] = []
     for key in keys:
         entry = months.get(key) or {}
@@ -181,7 +182,7 @@ def build_money(db: Session) -> dict[str, Any]:
             source = None
         if checkpoint is not None and key == min(checkpoint[0], keys[-1]):
             # A balance check replaces the computed cash with what is really there.
-            cash = checkpoint[1]
+            cash = checkpoint[1] + goal_cash
         rows.append(
             {
                 "month": key,
@@ -209,7 +210,9 @@ def build_money(db: Session) -> dict[str, Any]:
     avg_spending = (
         sum((Decimal(r["spending"]) for r in recent), ZERO) / len(recent) if recent else ZERO
     )
-    avg_saved = avg_income - avg_spending
+    # What actually went into pots and stocks. The budget's unplanned leftover is not
+    # counted as saved: it may well be spent.
+    avg_saved = sum((Decimal(r["saved"]) for r in recent), ZERO) / len(recent) if recent else ZERO
     wealth_now = Decimal(rows[-1]["wealth"]) if rows else investments_now
 
     today = date.today()

@@ -10,8 +10,8 @@ import {
   Loader2,
   PartyPopper,
   Pencil,
+  PiggyBank,
   Plus,
-  Sparkles,
   Target,
   Trash2,
   TrendingUp,
@@ -25,7 +25,6 @@ import { Card } from "@/components/ui/card";
 import { DayCalendar, MonthPicker, Popover, formatIsoDate } from "@/components/ui/date-picker";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api";
 import {
   budgetApi,
@@ -488,7 +487,9 @@ export function MonthView({
                           c.debt.paid_off_after >= month &&
                           parseNumber(c.values[month]) > 0 ? (
                             <span className="text-muted-2 text-[10.5px]">
-                              done after {monthLabel(c.debt.paid_off_after)}
+                              {c.debt.paid_off_after === month
+                                ? "last payment"
+                                : `until ${monthLabel(c.debt.paid_off_after)}`}
                             </span>
                           ) : null}
                           <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
@@ -514,6 +515,44 @@ export function MonthView({
         <p className="text-danger px-6 pb-4 text-[12px]">{errorMessage(cell.error)}</p>
       ) : null}
     </Card>
+  );
+}
+
+/** How the coming salary will be split, as one bar. */
+function SplitPreview({ info }: { info: BudgetPayload["months"][number] }) {
+  const income = parseNumber(info.income);
+  const allocated = parseNumber(info.allocated);
+  const base = Math.max(income, allocated);
+  if (base <= 0) return null;
+  const leftover = Math.max(0, income - allocated);
+  return (
+    <div className="w-full max-w-sm">
+      <div className="bg-border/60 flex h-2 overflow-hidden rounded-full">
+        {TYPE_ORDER.map((type) => {
+          const v = parseNumber(info.by_type[type]);
+          return v > 0 ? (
+            <div
+              key={type}
+              className="h-full"
+              style={{
+                width: `${(v / base) * 100}%`,
+                background: typeMeta[type].color,
+                opacity: 0.55,
+              }}
+            />
+          ) : null;
+        })}
+      </div>
+      <div className="text-muted-2 mt-1.5 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10.5px]">
+        {TYPE_ORDER.filter((t) => parseNumber(info.by_type[t]) > 0).map((t) => (
+          <span key={t} className="inline-flex items-center gap-1">
+            <span className={cn("size-1.5 rounded-full", typeMeta[t].dot)} />
+            {typeMeta[t].label} {formatNOK(info.by_type[t], { decimals: 0 })}
+          </span>
+        ))}
+        {leftover > 0 ? <span>· {formatNOK(leftover, { decimals: 0 })} left over</span> : null}
+      </div>
+    </div>
   );
 }
 
@@ -544,6 +583,7 @@ function UpcomingMonth({
           {days > 0 ? `in ${days} day${days === 1 ? "" : "s"}` : "today"}
         </div>
       </div>
+      <SplitPreview info={info} />
       <p className="text-muted max-w-sm text-[12.5px] leading-relaxed">
         When your salary arrives,{" "}
         <Money value={info.income} decimals={0} className="text-foreground font-medium" /> is split
@@ -813,114 +853,247 @@ function BalanceDialog({
   );
 }
 
-export function SavingsGoals({
+export function SavingsCard({
   data,
-  onEdit,
+  onAddCategory,
+  onEditCategory,
 }: {
   data: BudgetPayload;
-  onEdit: (c: BudgetCategory) => void;
+  onAddCategory: (preset: Partial<CategoryInput>) => void;
+  onEditCategory: (c: BudgetCategory) => void;
 }) {
   const [balanceOpen, setBalanceOpen] = useState(false);
-  const allPots = data.categories.filter((c) => c.type === "savings" && !c.invest);
-  const goals = allPots.filter((c) => !c.goal_id);
-  if (!allPots.length) return null;
+  const [goalDialog, setGoalDialog] = useState<{ open: boolean; goal: BudgetGoal | null }>({
+    open: false,
+    goal: null,
+  });
+  const general = data.categories.filter((c) => c.type === "savings" && !c.invest && !c.goal_id);
+  const stocks = data.categories.filter((c) => c.type === "savings" && c.invest);
+  const pots = data.categories.filter((c) => c.type === "savings" && !c.invest);
+  const other = parseNumber(data.checkpoint?.other);
   const total =
-    allPots.reduce((sum, c) => sum + parseNumber(c.goal?.saved), 0) +
-    parseNumber(data.checkpoint?.other);
+    general.reduce((sum, c) => sum + parseNumber(c.goal?.saved), 0) +
+    data.goals.reduce((sum, g) => sum + parseNumber(g.saved), 0) +
+    other;
   const checked = data.checkpoint
     ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(
         new Date(data.checkpoint.date),
       )
     : null;
+  const monthly = (list: BudgetCategory[]) =>
+    list.reduce((sum, c) => sum + parseNumber(c.values[data.current_month]), 0);
+
   return (
     <Card className="p-5 sm:p-6">
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Sparkles className="text-accent size-4" />
-          <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">
-            Savings pots
-          </h2>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <PiggyBank className="text-accent size-4" />
+            <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">
+              Savings
+            </h2>
+          </div>
+          <div className="text-muted mt-1 text-[12px]">
+            <span className="text-foreground text-[18px] font-semibold tracking-[-0.02em] tabular-nums">
+              <Money value={total} decimals={0} />
+            </span>{" "}
+            saved ·{" "}
+            {checked
+              ? `checked ${checked}, plus what you've saved since`
+              : "estimated from the plan, not checked yet"}
+          </div>
         </div>
-        <Button size="sm" variant="soft" onClick={() => setBalanceOpen(true)}>
-          <Check /> Update balances
-        </Button>
-      </div>
-      <div className="text-muted mb-4 text-[12px]">
-        <span className="text-foreground font-semibold tabular-nums">
-          <Money value={total} decimals={0} />
-        </span>{" "}
-        in total ·{" "}
-        {checked
-          ? `checked ${checked}, plus what you've saved since`
-          : "estimated from the plan, not checked yet"}
-      </div>
-      {goals.length < allPots.length ? (
-        <p className="text-muted-2 -mt-2 mb-4 text-[11px]">
-          Pots that feed a goal are shown under Savings goals.
-        </p>
-      ) : null}
-      <ul className="grid gap-4 sm:grid-cols-2">
-        {goals.map((c) => {
-          const g = c.goal;
-          const pct = g?.progress ? parseNumber(g.progress) : null;
-          return (
-            <li key={c.id}>
-              <button
-                type="button"
-                onClick={() => onEdit(c)}
-                className="focus-ring group block w-full rounded-xl text-left"
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-foreground truncate text-[13px] font-medium">{c.name}</span>
-                  <span className="text-foreground-soft text-[12px] tabular-nums">
-                    <Money value={g?.saved ?? 0} decimals={0} />
-                    {g?.target ? (
-                      <span className="text-muted-2">
-                        {" "}
-                        / <Money value={g.target} decimals={0} />
-                      </span>
-                    ) : null}
-                  </span>
-                </div>
-                <div className="bg-border/70 mt-1.5 h-1.5 overflow-hidden rounded-full">
-                  <div
-                    className="bg-chart-1 h-full rounded-full transition-[width] duration-700"
-                    style={{
-                      width: `${pct === null ? (parseNumber(g?.saved) > 0 ? 100 : 0) : Math.max(2, pct * 100)}%`,
-                      opacity: pct === null ? 0.25 : 1,
-                    }}
-                  />
-                </div>
-                <div className="text-muted-2 mt-1 text-[11px]">
-                  {g?.target ? (
-                    g.eta ? (
-                      g.eta <= data.current_month ? (
-                        "Reached 🎉"
-                      ) : (
-                        `Reached in ${monthLabel(g.eta, "long")}${g.target_date ? (g.on_track ? " · on track" : ` · needs ${formatNOK(g.needed_per_month ?? 0, { decimals: 0 })}/mo`) : ""}`
-                      )
-                    ) : (
-                      "Not reached with the current plan"
-                    )
-                  ) : (
-                    <span className="group-hover:text-accent">
-                      +{formatNOK(c.amount, { decimals: 0 })} / month · tap to set a target
-                    </span>
-                  )}
-                </div>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {data.checkpoint && parseNumber(data.checkpoint.other) > 0 ? (
-        <div className="border-border text-muted mt-4 flex justify-between border-t pt-3 text-[12px]">
-          <span>Other savings</span>
-          <Money value={data.checkpoint.other} decimals={0} />
+        <div className="flex gap-1.5">
+          {pots.length ? (
+            <Button size="sm" variant="ghost" onClick={() => setBalanceOpen(true)}>
+              <Check /> Update balances
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="soft"
+            onClick={() => setGoalDialog({ open: true, goal: null })}
+          >
+            <Plus /> New goal
+          </Button>
         </div>
-      ) : null}
+      </div>
+
+      {/* Goals */}
+      <SavingsSection
+        icon={<Target className="size-3.5" />}
+        title="Goals"
+        hint="Saving for something specific"
+      >
+        {data.goals.length === 0 ? (
+          <p className="text-muted text-[12.5px] leading-relaxed">
+            Add what you&apos;re saving for, e.g.{" "}
+            <span className="text-foreground-soft">Bike: 30 000 kr by June 2027</span>. You&apos;ll
+            see how much to put aside each month.
+          </p>
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2">
+            {data.goals.map((g) => (
+              <GoalItem
+                key={g.id}
+                goal={g}
+                categories={data.categories}
+                onEdit={() => setGoalDialog({ open: true, goal: g })}
+                onAddCategory={onAddCategory}
+                onEditCategory={onEditCategory}
+              />
+            ))}
+          </ul>
+        )}
+      </SavingsSection>
+
+      {/* General savings */}
+      <SavingsSection
+        icon={<PiggyBank className="size-3.5" />}
+        title="General savings"
+        hint={
+          general.length
+            ? `+${formatNOK(monthly(general), { decimals: 0 })} this month`
+            : "A buffer, not for anything specific"
+        }
+        onAdd={() => onAddCategory({ type: "savings", goal_id: null, invest: false })}
+      >
+        {general.length === 0 && other <= 0 ? (
+          <p className="text-muted-2 text-[12px]">No general savings yet.</p>
+        ) : (
+          <ul className="divide-border divide-y">
+            {general.map((c) => (
+              <SavingsRow
+                key={c.id}
+                name={c.name}
+                saved={c.goal?.saved ?? "0"}
+                monthly={c.values[data.current_month] ?? "0"}
+                onClick={() => onEditCategory(c)}
+              />
+            ))}
+            {other > 0 ? (
+              <SavingsRow name="Other savings (not in a pot)" saved={String(other)} />
+            ) : null}
+          </ul>
+        )}
+      </SavingsSection>
+
+      {/* Stocks */}
+      <SavingsSection
+        icon={<TrendingUp className="size-3.5" />}
+        title="Stocks"
+        hint={
+          stocks.length
+            ? `+${formatNOK(monthly(stocks), { decimals: 0 })} this month`
+            : "Invested on Nordnet"
+        }
+        onAdd={() => onAddCategory({ type: "savings", invest: true, goal_id: null })}
+      >
+        {stocks.length === 0 ? (
+          <p className="text-muted-2 text-[12px]">No monthly investing planned.</p>
+        ) : (
+          <ul className="divide-border divide-y">
+            {stocks.map((c) => (
+              <SavingsRow
+                key={c.id}
+                name={c.name}
+                monthly={c.values[data.current_month] ?? "0"}
+                onClick={() => onEditCategory(c)}
+              />
+            ))}
+          </ul>
+        )}
+      </SavingsSection>
+
       <BalanceDialog open={balanceOpen} onOpenChange={setBalanceOpen} data={data} />
+      <GoalDialog
+        open={goalDialog.open}
+        goal={goalDialog.goal}
+        minMonth={data.current_month}
+        onOpenChange={(open) => setGoalDialog((d) => ({ ...d, open }))}
+      />
     </Card>
+  );
+}
+
+function SavingsSection({
+  icon,
+  title,
+  hint,
+  onAdd,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  hint: string;
+  onAdd?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="border-border mt-5 border-t pt-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="text-muted flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase">
+            {icon}
+            {title}
+          </span>
+          <span className="text-muted-2 truncate text-[11px]">{hint}</span>
+        </div>
+        {onAdd ? (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="focus-ring text-accent hover:bg-accent-soft inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium"
+          >
+            <Plus className="size-3" /> Add
+          </button>
+        ) : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function SavingsRow({
+  name,
+  saved,
+  monthly,
+  onClick,
+}: {
+  name: string;
+  saved?: string;
+  monthly?: string;
+  onClick?: () => void;
+}) {
+  const content = (
+    <>
+      <span className="text-foreground min-w-0 flex-1 truncate text-[13px]">{name}</span>
+      {monthly !== undefined ? (
+        <span className="text-muted-2 text-[11.5px] tabular-nums">
+          {parseNumber(monthly) > 0 ? `+${formatNOK(monthly, { decimals: 0 })}/mo` : "paused"}
+        </span>
+      ) : null}
+      {saved !== undefined ? (
+        <span className="text-foreground w-24 text-right text-[13px] font-medium tabular-nums">
+          <Money value={saved} decimals={0} />
+        </span>
+      ) : null}
+    </>
+  );
+  return (
+    <li>
+      {onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          className="focus-ring hover:bg-surface -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left"
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="flex items-center gap-3 py-2">{content}</div>
+      )}
+    </li>
   );
 }
 
@@ -972,19 +1145,81 @@ export function CategoryDialog({
   const set = <K extends keyof CategoryInput>(key: K, value: CategoryInput[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const linked = form.type === "savings" && !form.invest ? form.goal_id || null : null;
-    save.mutate({ ...form, goal_id: linked }, { onSuccess: () => onOpenChange(false) });
+  const saveGoal = useBudgetMutation(budgetApi.saveGoal);
+  const [newGoal, setNewGoal] = useState<{
+    name: string;
+    target: string;
+    target_date: string | null;
+  }>({ name: "", target: "", target_date: null });
+  const [creatingGoal, setCreatingGoal] = useState(false);
+  // While the user hasn't typed an amount, goal suggestions fill it in.
+  const [amountTouched, setAmountTouched] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setAmountTouched(!!category || !!preset?.amount);
+    setCreatingGoal(false);
+    setNewGoal({ name: "", target: "", target_date: null });
+    saveGoal.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const dest: Destination =
+    form.type !== "savings"
+      ? "general"
+      : creatingGoal
+        ? "new"
+        : form.invest
+          ? "stocks"
+          : form.goal_id && goals.some((g) => g.id === form.goal_id)
+            ? form.goal_id
+            : "general";
+  const pickDest = (d: Destination) => {
+    setCreatingGoal(d === "new");
+    if (d === "new" && !newGoal.name) setNewGoal((g) => ({ ...g, name: form.name }));
+    setForm((prev) => ({
+      ...prev,
+      invest: d === "stocks",
+      goal_id: d !== "general" && d !== "stocks" && d !== "new" ? d : null,
+    }));
   };
-  const linkedGoal =
-    form.type === "savings" && !form.invest && form.goal_id
-      ? goals.find((g) => g.id === form.goal_id)
-      : undefined;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    let goalId: string | null = null;
+    if (form.type === "savings" && dest === "new") {
+      const before = new Set(goals.map((g) => g.id));
+      try {
+        const out = await saveGoal.mutateAsync({
+          name: newGoal.name || form.name,
+          target: newGoal.target,
+          target_date: newGoal.target_date,
+        });
+        goalId = out.goals.find((g) => !before.has(g.id))?.id ?? null;
+      } catch {
+        return;
+      }
+    } else if (form.type === "savings" && dest !== "general" && dest !== "stocks") {
+      goalId = dest;
+    }
+    const isSavings = form.type === "savings";
+    save.mutate(
+      {
+        ...form,
+        invest: isSavings && dest === "stocks",
+        goal_id: goalId,
+        // Targets live on goals now; a category only says where its money goes.
+        target: null,
+        target_date: null,
+        start_balance: isSavings && dest === "general" ? form.start_balance : "0",
+      },
+      { onSuccess: () => onOpenChange(false) },
+    );
+  };
+  const linkedGoal = goals.find((g) => g.id === dest);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md p-6">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-md overflow-y-auto p-6">
         <DialogTitle className="text-[17px] font-semibold tracking-[-0.02em]">
           {category ? `Edit ${category.name}` : "New category"}
         </DialogTitle>
@@ -1019,6 +1254,94 @@ export function CategoryDialog({
               ))}
             </div>
           </div>
+          {form.type === "savings" ? (
+            <div className="space-y-3">
+              <div>
+                <Label>Where does the money go?</Label>
+                <div className="grid gap-1.5">
+                  <DestinationOption
+                    selected={dest === "general"}
+                    onClick={() => pickDest("general")}
+                    icon={<PiggyBank className="size-4" />}
+                    title="General savings"
+                    detail="A buffer, not for anything specific"
+                  />
+                  {goals.map((g) => (
+                    <DestinationOption
+                      key={g.id}
+                      selected={dest === g.id}
+                      onClick={() => pickDest(g.id)}
+                      icon={<Target className="size-4" />}
+                      title={g.name}
+                      detail={
+                        g.status === "reached"
+                          ? "Already reached"
+                          : `${formatNOK(g.saved, { decimals: 0 })} of ${formatNOK(g.target, { decimals: 0 })}` +
+                            (g.target_date ? ` · by ${monthLabel(g.target_date, "long")}` : "")
+                      }
+                      progress={parseNumber(g.progress)}
+                    />
+                  ))}
+                  <DestinationOption
+                    selected={dest === "stocks"}
+                    onClick={() => pickDest("stocks")}
+                    icon={<TrendingUp className="size-4" />}
+                    title="Stocks"
+                    detail="Invested on Nordnet; used as the monthly amount on Ideas"
+                  />
+                  <DestinationOption
+                    selected={dest === "new"}
+                    onClick={() => pickDest("new")}
+                    icon={<Plus className="size-4" />}
+                    title="A new goal"
+                    detail="Something new you're saving for"
+                    dashed
+                  />
+                </div>
+              </div>
+
+              {dest === "general" ? (
+                <div className="grid grid-cols-[1fr_140px] items-center gap-3">
+                  <Label htmlFor="c-bal" className="mb-0">
+                    Already in this pot
+                  </Label>
+                  <Input
+                    id="c-bal"
+                    inputMode="decimal"
+                    className="text-right tabular-nums"
+                    value={form.start_balance ?? ""}
+                    onChange={(e) => set("start_balance", e.target.value)}
+                    placeholder="0"
+                  />
+                </div>
+              ) : null}
+
+              {linkedGoal ? (
+                <GoalHint
+                  goal={linkedGoal}
+                  categoryId={category?.id}
+                  wasLinked={category?.goal_id === linkedGoal.id}
+                  amount={form.amount}
+                  autoFill={!amountTouched}
+                  onUse={(v) => set("amount", v)}
+                />
+              ) : null}
+
+              {dest === "new" ? (
+                <NewGoalFields
+                  value={newGoal}
+                  onChange={setNewGoal}
+                  startMonth={form.start || currentMonth}
+                  autoFill={!amountTouched}
+                  onUse={(v) => set("amount", v)}
+                />
+              ) : null}
+              {saveGoal.isError ? (
+                <p className="text-danger text-[12px]">{errorMessage(saveGoal.error)}</p>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-3 gap-3">
             <div>
               <Label htmlFor="c-amount">Per month</Label>
@@ -1026,7 +1349,10 @@ export function CategoryDialog({
                 id="c-amount"
                 inputMode="decimal"
                 value={form.amount}
-                onChange={(e) => set("amount", e.target.value)}
+                onChange={(e) => {
+                  setAmountTouched(true);
+                  set("amount", e.target.value);
+                }}
                 placeholder="0"
               />
             </div>
@@ -1052,86 +1378,6 @@ export function CategoryDialog({
               />
             </div>
           </div>
-
-          {form.type === "savings" ? (
-            <div className="bg-surface space-y-3 rounded-2xl p-3.5">
-              <label className="text-foreground-soft flex items-center justify-between gap-3 text-[12.5px]">
-                <span>
-                  This is my stock investing
-                  <span className="text-muted-2 block text-[11px]">
-                    Used as the monthly amount on Ideas
-                  </span>
-                </span>
-                <Switch checked={!!form.invest} onCheckedChange={(v) => set("invest", v)} />
-              </label>
-              {!form.invest && goals.length ? (
-                <div>
-                  <Label>Saving for</Label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[{ id: "", name: "Nothing specific" }, ...goals].map((g) => (
-                      <button
-                        key={g.id || "none"}
-                        type="button"
-                        onClick={() => set("goal_id", g.id || null)}
-                        className={cn(
-                          "focus-ring inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
-                          (form.goal_id ?? "") === g.id
-                            ? "border-accent bg-accent-soft text-accent"
-                            : "border-border bg-card text-muted hover:border-border-strong",
-                        )}
-                      >
-                        {g.id ? <Target className="size-3" /> : null}
-                        {g.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              {linkedGoal ? (
-                <GoalHint
-                  goal={linkedGoal}
-                  categoryId={category?.id}
-                  wasLinked={category?.goal_id === linkedGoal.id}
-                  amount={form.amount}
-                  onUse={(v) => set("amount", v)}
-                />
-              ) : null}
-              {!form.invest && !linkedGoal ? (
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <Label htmlFor="c-target">Target</Label>
-                    <Input
-                      id="c-target"
-                      inputMode="decimal"
-                      value={form.target ?? ""}
-                      onChange={(e) => set("target", e.target.value)}
-                      placeholder="e.g. 30 000"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="c-tdate">By</Label>
-                    <MonthPicker
-                      id="c-tdate"
-                      value={form.target_date}
-                      onChange={(v) => set("target_date", v)}
-                      placeholder="Any time"
-                      min={currentMonth}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="c-bal">Had before</Label>
-                    <Input
-                      id="c-bal"
-                      inputMode="decimal"
-                      value={form.start_balance ?? ""}
-                      onChange={(e) => set("start_balance", e.target.value)}
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
 
           {form.type === "debt" ? (
             <div className="bg-surface rounded-2xl p-3.5">
@@ -1165,13 +1411,172 @@ export function CategoryDialog({
             ) : (
               <span />
             )}
-            <Button type="submit" disabled={save.isPending}>
-              {save.isPending ? <Loader2 className="animate-spin" /> : <Check />} Save
+            <Button type="submit" disabled={save.isPending || saveGoal.isPending}>
+              {save.isPending || saveGoal.isPending ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <Check />
+              )}{" "}
+              Save
             </Button>
           </div>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type Destination = "general" | "stocks" | "new" | (string & {});
+
+function DestinationOption({
+  selected,
+  onClick,
+  icon,
+  title,
+  detail,
+  progress,
+  dashed,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  title: string;
+  detail: string;
+  progress?: number;
+  dashed?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onClick}
+      className={cn(
+        "focus-ring flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
+        selected
+          ? "border-accent bg-accent-soft"
+          : cn(
+              "border-border hover:border-border-strong hover:bg-surface",
+              dashed && "border-dashed",
+            ),
+      )}
+    >
+      <span
+        className={cn(
+          "flex size-8 shrink-0 items-center justify-center rounded-lg",
+          selected ? "bg-accent text-accent-foreground" : "bg-surface text-muted",
+        )}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span
+          className={cn(
+            "block truncate text-[13px] font-medium",
+            selected ? "text-accent" : "text-foreground",
+          )}
+        >
+          {title}
+        </span>
+        <span className="text-muted-2 block truncate text-[11px]">{detail}</span>
+        {progress !== undefined ? (
+          <span className="bg-border/70 mt-1 block h-1 overflow-hidden rounded-full">
+            <span
+              className="bg-chart-1 block h-full rounded-full"
+              style={{ width: `${Math.max(2, Math.min(1, progress) * 100)}%` }}
+            />
+          </span>
+        ) : null}
+      </span>
+      <span
+        className={cn(
+          "flex size-4 shrink-0 items-center justify-center rounded-full border",
+          selected ? "border-accent bg-accent" : "border-border-strong",
+        )}
+      >
+        {selected ? <span className="bg-accent-foreground size-1.5 rounded-full" /> : null}
+      </span>
+    </button>
+  );
+}
+
+/** Create a goal inline from the category dialog, with the monthly amount it needs. */
+function NewGoalFields({
+  value,
+  onChange,
+  startMonth,
+  autoFill,
+  onUse,
+}: {
+  value: { name: string; target: string; target_date: string | null };
+  onChange: (v: { name: string; target: string; target_date: string | null }) => void;
+  startMonth: string;
+  autoFill?: boolean;
+  onUse: (amount: string) => void;
+}) {
+  const target = parseNumber(value.target);
+  const months =
+    value.target_date && value.target_date >= startMonth
+      ? (Number(value.target_date.slice(0, 4)) - Number(startMonth.slice(0, 4))) * 12 +
+        (Number(value.target_date.slice(5, 7)) - Number(startMonth.slice(5, 7))) +
+        1
+      : 0;
+  const suggested = target > 0 && months > 0 ? Math.ceil(target / months / 50) * 50 : 0;
+  useEffect(() => {
+    if (autoFill && suggested > 0) onUse(String(suggested));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFill, suggested]);
+  return (
+    <div className="border-border space-y-3 rounded-xl border p-3">
+      <div>
+        <Label htmlFor="ng-name">Goal name</Label>
+        <Input
+          id="ng-name"
+          value={value.name}
+          onChange={(e) => onChange({ ...value, name: e.target.value })}
+          placeholder="Bike, House, Life…"
+          required
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label htmlFor="ng-target">Target</Label>
+          <Input
+            id="ng-target"
+            inputMode="decimal"
+            value={value.target}
+            onChange={(e) => onChange({ ...value, target: e.target.value })}
+            placeholder="30 000"
+            required
+          />
+        </div>
+        <div>
+          <Label htmlFor="ng-date">By</Label>
+          <MonthPicker
+            id="ng-date"
+            value={value.target_date}
+            onChange={(v) => onChange({ ...value, target_date: v })}
+            placeholder="Any time"
+            min={startMonth}
+            align="end"
+          />
+        </div>
+      </div>
+      {suggested > 0 ? (
+        <div className="flex items-center justify-between gap-2 text-[12px]">
+          <span className="text-foreground-soft">
+            Save{" "}
+            <span className="text-foreground font-semibold tabular-nums">
+              {formatNOK(suggested, { decimals: 0 })}
+            </span>{" "}
+            a month for {months} months
+          </span>
+          <Button type="button" size="sm" variant="soft" onClick={() => onUse(String(suggested))}>
+            Use
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -1189,12 +1594,14 @@ function GoalHint({
   categoryId,
   wasLinked,
   amount,
+  autoFill,
   onUse,
 }: {
   goal: BudgetGoal;
   categoryId?: string;
   wasLinked: boolean;
   amount: string;
+  autoFill?: boolean;
   onUse: (value: string) => void;
 }) {
   const own = wasLinked ? parseNumber(goal.categories.find((c) => c.id === categoryId)?.amount) : 0;
@@ -1202,6 +1609,10 @@ function GoalHint({
   const toSave = parseNumber(goal.to_save);
   const needed = parseNumber(goal.needed_per_month);
   const suggested = Math.max(0, Math.ceil((needed - others) / 50) * 50);
+  useEffect(() => {
+    if (autoFill && suggested > 0) onUse(String(suggested));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFill, suggested, goal.id]);
   const monthly = parseNumber(amount) + others;
   const months = toSave > 0 && monthly > 0 ? Math.ceil(toSave / monthly) : null;
   const eta =
@@ -1391,162 +1802,126 @@ const goalStatusMeta: Record<BudgetGoal["status"], { label: string; cls: string 
   missed: { label: "Date passed", cls: "bg-danger-soft text-danger" },
 };
 
-export function GoalsCard({
-  data,
+function GoalItem({
+  goal: g,
+  categories,
+  onEdit,
   onAddCategory,
   onEditCategory,
 }: {
-  data: BudgetPayload;
+  goal: BudgetGoal;
+  categories: BudgetCategory[];
+  onEdit: () => void;
   onAddCategory: (preset: Partial<CategoryInput>) => void;
   onEditCategory: (c: BudgetCategory) => void;
 }) {
-  const [dialog, setDialog] = useState<{ open: boolean; goal: BudgetGoal | null }>({
-    open: false,
-    goal: null,
-  });
-  const byId = new Map(data.categories.map((c) => [c.id, c]));
-
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const pct = parseNumber(g.progress);
+  const status = goalStatusMeta[g.status];
+  const short = parseNumber(g.shortfall_per_month);
+  const presetAmount = g.status === "not_started" ? parseNumber(g.needed_per_month) : short;
   return (
-    <Card className="p-5 sm:p-6">
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Target className="text-accent size-4" />
-          <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">
-            Savings goals
-          </h2>
-        </div>
-        <Button size="sm" variant="soft" onClick={() => setDialog({ open: true, goal: null })}>
-          <Plus /> New goal
-        </Button>
+    <li className="border-border rounded-2xl border p-4">
+      <div className="flex items-start justify-between gap-2">
+        <button
+          type="button"
+          onClick={onEdit}
+          className="focus-ring group min-w-0 rounded text-left"
+        >
+          <div className="text-foreground flex items-center gap-1.5 text-[14px] font-semibold">
+            <span className="truncate">{g.name}</span>
+            <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+          </div>
+          <div className="text-muted text-[11.5px]">
+            <Money value={g.target} decimals={0} />
+            {g.target_date ? ` by ${monthLabel(g.target_date, "long")}` : ""}
+          </div>
+        </button>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
+            status.cls,
+          )}
+        >
+          {status.label}
+        </span>
       </div>
 
-      {data.goals.length === 0 ? (
-        <p className="text-muted text-[12.5px] leading-relaxed">
-          Add what you&apos;re saving for, e.g.{" "}
-          <span className="text-foreground-soft">Bike: 30 000 kr by June 2027</span>. Then link a
-          savings category to it and you&apos;ll see how much to put aside each month.
-        </p>
-      ) : (
-        <ul className="grid gap-5 md:grid-cols-2">
-          {data.goals.map((g) => {
-            const pct = parseNumber(g.progress);
-            const status = goalStatusMeta[g.status];
-            const short = parseNumber(g.shortfall_per_month);
-            const presetAmount =
-              g.status === "not_started" ? parseNumber(g.needed_per_month) : short;
-            return (
-              <li key={g.id} className="border-border rounded-2xl border p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDialog({ open: true, goal: g })}
-                    className="focus-ring group min-w-0 rounded text-left"
-                  >
-                    <div className="text-foreground flex items-center gap-1.5 text-[14px] font-semibold">
-                      <span className="truncate">{g.name}</span>
-                      <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-                    </div>
-                    <div className="text-muted text-[11.5px]">
-                      <Money value={g.target} decimals={0} />
-                      {g.target_date ? ` by ${monthLabel(g.target_date, "long")}` : ""}
-                    </div>
-                  </button>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
-                      status.cls,
-                    )}
-                  >
-                    {status.label}
-                  </span>
-                </div>
+      <div className="bg-border/70 mt-3 h-2 overflow-hidden rounded-full">
+        <div
+          className="bg-chart-1 h-full rounded-full transition-[width] duration-700"
+          style={{ width: `${Math.max(2, pct * 100)}%` }}
+        />
+      </div>
+      <div className="text-muted mt-1.5 flex justify-between text-[11.5px]">
+        <span>
+          <Money value={g.saved} decimals={0} className="text-foreground font-medium" /> saved ·{" "}
+          {formatPercent(pct, { decimals: 0 })}
+        </span>
+        {g.status !== "reached" && g.months_left > 0 ? (
+          <span>
+            {g.months_left} month{g.months_left === 1 ? "" : "s"} left
+          </span>
+        ) : null}
+      </div>
 
-                <div className="bg-border/70 mt-3 h-2 overflow-hidden rounded-full">
-                  <div
-                    className="bg-chart-1 h-full rounded-full transition-[width] duration-700"
-                    style={{ width: `${Math.max(2, pct * 100)}%` }}
-                  />
-                </div>
-                <div className="text-muted mt-1.5 flex justify-between text-[11.5px]">
-                  <span>
-                    <Money value={g.saved} decimals={0} className="text-foreground font-medium" />{" "}
-                    saved · {formatPercent(pct, { decimals: 0 })}
-                  </span>
-                  {g.eta && g.status !== "reached" ? (
-                    <span>done {monthLabel(g.eta, "long")}</span>
-                  ) : null}
-                </div>
+      {g.target_date && g.status !== "reached" && g.status !== "missed" ? (
+        <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+          <div className="bg-surface rounded-xl px-2.5 py-1.5">
+            <div className="text-muted-2">Needed / month</div>
+            <div className="text-foreground text-[13px] font-semibold tabular-nums">
+              <Money value={g.needed_per_month} decimals={0} />
+            </div>
+          </div>
+          <div className="bg-surface rounded-xl px-2.5 py-1.5">
+            <div className="text-muted-2">Planned / month</div>
+            <div
+              className={cn(
+                "text-[13px] font-semibold tabular-nums",
+                short > 0 ? "text-watch" : "text-healthy",
+              )}
+            >
+              <Money value={g.planned_per_month} decimals={0} />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
-                {g.target_date && g.status !== "reached" && g.status !== "missed" ? (
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="bg-surface rounded-xl px-2.5 py-1.5">
-                      <div className="text-muted-2">Needed / month</div>
-                      <div className="text-foreground text-[13px] font-semibold tabular-nums">
-                        <Money value={g.needed_per_month} decimals={0} />
-                      </div>
-                    </div>
-                    <div className="bg-surface rounded-xl px-2.5 py-1.5">
-                      <div className="text-muted-2">Planned / month</div>
-                      <div
-                        className={cn(
-                          "text-[13px] font-semibold tabular-nums",
-                          short > 0 ? "text-watch" : "text-healthy",
-                        )}
-                      >
-                        <Money value={g.planned_per_month} decimals={0} />
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
+      <p className="text-foreground-soft mt-3 text-[12px] leading-relaxed">{g.suggestion}</p>
 
-                <p className="text-foreground-soft mt-3 text-[12px] leading-relaxed">
-                  {g.suggestion}
-                </p>
-
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  {g.categories.map((link) => {
-                    const c = byId.get(link.id);
-                    return (
-                      <button
-                        key={link.id}
-                        type="button"
-                        onClick={() => c && onEditCategory(c)}
-                        className="focus-ring border-border text-foreground-soft hover:border-border-strong rounded-full border px-2.5 py-0.5 text-[11px]"
-                      >
-                        {link.name} · {formatNOK(link.amount, { decimals: 0 })}/mo
-                      </button>
-                    );
-                  })}
-                  {g.status !== "reached" ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAddCategory({
-                          name: g.categories.length ? `${g.name} extra` : g.name,
-                          type: "savings",
-                          goal_id: g.id,
-                          amount: presetAmount > 0 ? String(Math.ceil(presetAmount / 50) * 50) : "",
-                          start: g.first_open_month,
-                        })
-                      }
-                      className="focus-ring bg-accent-soft text-accent hover:bg-accent-soft/70 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                    >
-                      <Plus className="size-3" />
-                      {g.categories.length ? "Add more" : "Plan it in the budget"}
-                    </button>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <GoalDialog
-        open={dialog.open}
-        goal={dialog.goal}
-        minMonth={data.current_month}
-        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
-      />
-    </Card>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {g.categories.map((link) => {
+          const c = byId.get(link.id);
+          return (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => c && onEditCategory(c)}
+              className="focus-ring border-border text-foreground-soft hover:border-border-strong rounded-full border px-2.5 py-0.5 text-[11px]"
+            >
+              {link.name} · {formatNOK(link.amount, { decimals: 0 })}/mo
+            </button>
+          );
+        })}
+        {g.status !== "reached" ? (
+          <button
+            type="button"
+            onClick={() =>
+              onAddCategory({
+                name: g.categories.length ? `${g.name} extra` : g.name,
+                type: "savings",
+                goal_id: g.id,
+                amount: presetAmount > 0 ? String(Math.ceil(presetAmount / 50) * 50) : "",
+                start: g.first_open_month,
+              })
+            }
+            className="focus-ring bg-accent-soft text-accent hover:bg-accent-soft/70 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+          >
+            <Plus className="size-3" />
+            {g.categories.length ? "Add more" : "Plan it in the budget"}
+          </button>
+        ) : null}
+      </div>
+    </li>
   );
 }
