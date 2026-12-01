@@ -137,13 +137,13 @@ function Goals({ data }: { data: MoneyPayload }) {
     measure: "total",
   });
   const [draft, setDraft] = useState<TargetDraft | null>(null);
-  const [editingYear, setEditingYear] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const save = useMoneyMutation(simpleApi.saveGoal);
   const remove = useMoneyMutation(simpleApi.deleteGoal);
 
   const open = (goal?: MoneyGoal) => {
     save.reset();
-    setEditingYear(goal?.year ?? null);
+    setEditingId(goal?.id ?? null);
     setDraft(
       goal
         ? {
@@ -157,21 +157,21 @@ function Goals({ data }: { data: MoneyPayload }) {
   };
   const close = () => {
     setDraft(null);
-    setEditingYear(null);
+    setEditingId(null);
   };
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!draft) return;
-    const year = Number(draft.year);
-    const run = () =>
-      save.mutate(
-        { year, target_wealth: draft.target, label: draft.label, measure: draft.measure },
-        { onSuccess: close },
-      );
-    // Moving a target to another year replaces the old one.
-    if (editingYear !== null && editingYear !== year)
-      remove.mutate(editingYear, { onSuccess: run });
-    else run();
+    save.mutate(
+      {
+        year: Number(draft.year),
+        target_wealth: draft.target,
+        label: draft.label,
+        measure: draft.measure,
+        replaces: editingId,
+      },
+      { onSuccess: close },
+    );
   };
 
   const form = draft ? (
@@ -266,12 +266,15 @@ function Goals({ data }: { data: MoneyPayload }) {
 
       <ul className="mt-4 grid gap-3 md:grid-cols-2">
         {data.goals.map((goal) => {
-          if (editingYear === goal.year) return null;
+          if (editingId === goal.id) return null;
           const status = goalStatus[goal.status];
           const meta = measureMeta[goal.measure];
           const pct = parseNumber(goal.progress);
+          const target = parseNumber(goal.target_wealth);
+          const projectedPct =
+            goal.projected && target > 0 ? parseNumber(goal.projected) / target : 0;
           return (
-            <li key={goal.year} className="border-border group rounded-2xl border p-4">
+            <li key={goal.id} className="border-border group rounded-2xl border p-4">
               <div className="flex items-start justify-between gap-3">
                 <button
                   type="button"
@@ -303,9 +306,9 @@ function Goals({ data }: { data: MoneyPayload }) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => remove.mutate(goal.year)}
+                    onClick={() => remove.mutate(goal.id)}
                     className="focus-ring text-muted-2 hover:text-danger rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
-                    aria-label={`Delete ${goal.year} target`}
+                    aria-label={`Delete ${goal.year} ${meta.short} target`}
                   >
                     <Trash2 className="size-3.5" />
                   </button>
@@ -324,35 +327,91 @@ function Goals({ data }: { data: MoneyPayload }) {
                   {formatPercent(pct, { decimals: 0 })}
                 </span>
               </div>
-              <div className="bg-border/70 mt-1.5 h-1.5 overflow-hidden rounded-full">
+              <div className="bg-border/70 relative mt-1.5 h-1.5 overflow-hidden rounded-full">
+                {projectedPct > pct ? (
+                  <motion.div
+                    className={cn("absolute inset-y-0 left-0 rounded-full opacity-25", meta.dot)}
+                    initial={{ width: 0 }}
+                    animate={{ width: `${Math.min(1, projectedPct) * 100}%` }}
+                    transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }}
+                    title="Where your plan gets you"
+                  />
+                ) : null}
                 <motion.div
-                  className={cn("h-full rounded-full", meta.dot)}
+                  className={cn("absolute inset-y-0 left-0 rounded-full", meta.dot)}
                   initial={{ width: 0 }}
                   animate={{ width: `${Math.max(2, pct * 100)}%` }}
                   transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
-              <div className="text-muted mt-2 text-[11.5px]">
-                {goal.status === "reached" ? (
-                  "Done 🎉"
-                ) : goal.months_left > 0 ? (
-                  <>
-                    Put aside{" "}
-                    <Money
-                      value={goal.needed_per_month}
-                      decimals={0}
-                      className="text-foreground font-medium"
-                    />{" "}
-                    a month · {goal.months_left} months left
-                    {parseNumber(goal.pace_per_month) > 0 ? (
-                      <span className="text-muted-2">
-                        {" "}
-                        · you do <Money value={goal.pace_per_month} decimals={0} />
-                      </span>
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
+              {goal.status === "reached" ? (
+                <div className="text-healthy mt-2 text-[12px] font-medium">Reached 🎉</div>
+              ) : goal.months_left > 0 ? (
+                <>
+                  <div className="mt-3 grid grid-cols-2 gap-1.5 text-[10.5px]">
+                    <div className="bg-surface rounded-xl px-2.5 py-1.5">
+                      <div className="text-muted-2">Needed</div>
+                      <div className="text-foreground text-[12.5px] font-semibold tabular-nums">
+                        <Money value={goal.needed_per_month} decimals={0} />
+                        <span className="text-muted-2 font-normal">/mo</span>
+                      </div>
+                    </div>
+                    <div className="bg-surface rounded-xl px-2.5 py-1.5">
+                      <div className="text-muted-2">
+                        {goal.pace_source === "plan" ? "Your plan" : "Last 3 months"}
+                      </div>
+                      <div
+                        className={cn(
+                          "text-[12.5px] font-semibold tabular-nums",
+                          parseNumber(goal.pace_per_month) >= parseNumber(goal.needed_per_month)
+                            ? "text-healthy"
+                            : "text-watch",
+                        )}
+                      >
+                        <Money value={goal.pace_per_month} decimals={0} />
+                        <span className="text-muted-2 font-normal">/mo</span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-foreground-soft mt-2.5 text-[11.5px] leading-relaxed">
+                    {goal.projected ? (
+                      <>
+                        Your plan gets you to{" "}
+                        <Money value={goal.projected} decimals={0} className="font-semibold" /> by
+                        December {goal.year}
+                        {parseNumber(goal.short_by) > 0 ? (
+                          <>
+                            ,{" "}
+                            <Money
+                              value={goal.short_by}
+                              decimals={0}
+                              className="text-watch font-semibold"
+                            />{" "}
+                            short. Put aside about{" "}
+                            <Money
+                              value={
+                                Math.ceil(
+                                  parseNumber(goal.short_by) / Math.max(1, goal.months_left) / 100,
+                                ) * 100
+                              }
+                              decimals={0}
+                              className="font-semibold"
+                            />{" "}
+                            more a month to make it.
+                          </>
+                        ) : (
+                          <>. On track ✓</>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {goal.months_left} months left. Add savings to your monthly budget to see
+                        where your plan gets you.
+                      </>
+                    )}
+                  </p>
+                </>
+              ) : null}
             </li>
           );
         })}

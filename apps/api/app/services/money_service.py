@@ -234,31 +234,54 @@ def build_money(db: Session) -> dict[str, Any]:
     }
 
     today = date.today()
-    goals_out = []
-    for year_text, goal in sorted(data["goals"].items()):
-        year = int(year_text)
+    goals_out: list[dict[str, Any]] = []
+    for key, goal in data["goals"].items():
+        year = int(goal.get("year") or str(key).split("-")[0])
         target = _dec(goal.get("target_wealth"))
         measure = goal.get("measure") if goal.get("measure") in measures else "total"
-        value_now, pace = measures[measure]
-        months_left = max(0, (year - today.year) * 12 + (12 - today.month) + 1)
+        value_now, past_pace = measures[measure]
+        # The months still to come up to December of the target year, from the budget.
+        last = f"{year:04d}-12"
+        future = _months_between(_next_month(now_key), last) if last > now_key else []
+        flows = budget_service.monthly_flows(db, future) if future else {}
+        planned = [
+            (
+                f["saving"]
+                if measure == "cash"
+                else f["invest"]
+                if measure == "investing"
+                else f["saving"] + f["invest"]
+            )
+            for f in flows.values()
+        ]
+        has_plan = any(p > 0 for p in planned)
+        projected = value_now + sum(planned, ZERO)
+        months_left = len(future)
         gap = target - value_now
         needed = money(gap / months_left) if months_left and gap > 0 else ZERO
+        pace = money(sum(planned, ZERO) / months_left) if has_plan and months_left else past_pace
         if gap <= 0:
             status = "reached"
         elif months_left == 0:
             status = "missed"
+        elif has_plan:
+            status = "on_track" if projected >= target else "behind"
         elif pace >= needed:
             status = "on_track"
         else:
             status = "behind"
         goals_out.append(
             {
+                "id": str(key),
                 "year": year,
                 "target_wealth": str(money(target)),
                 "label": goal.get("label") or "",
                 "measure": measure,
                 "current": str(money(value_now)),
                 "pace_per_month": str(money(pace)),
+                "pace_source": "plan" if has_plan else "history",
+                "projected": str(money(projected)) if has_plan else None,
+                "short_by": str(money(max(ZERO, target - projected))) if has_plan else None,
                 "months_left": months_left,
                 "gap": str(money(max(ZERO, gap))),
                 "needed_per_month": str(needed),
@@ -270,9 +293,10 @@ def build_money(db: Session) -> dict[str, Any]:
                 "status": status,
             }
         )
-
+    order = {"total": 0, "cash": 1, "investing": 2}
+    goals_out.sort(key=lambda g: (int(str(g["year"])), order[str(g["measure"])]))
     active = [g for g in goals_out if g["status"] in {"behind", "on_track"}]
-    goal_need = Decimal(active[0]["needed_per_month"]) if active else ZERO
+    goal_need = Decimal(str(active[0]["needed_per_month"])) if active else ZERO
     rule_of_thumb = money(avg_income * Decimal("0.20"))
     suggested = max(goal_need, rule_of_thumb)
     if active:
@@ -365,6 +389,11 @@ def save_profile(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     return build_money(db)
 
 
+def goal_key(year: int, measure: str) -> str:
+    """One target per year and kind: "2027" (cash + investing), "2027-cash", ..."""
+    return str(year) if measure == "total" else f"{year}-{measure}"
+
+
 def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     data = _load(db)
     try:
@@ -379,7 +408,12 @@ def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     measure = str(payload.get("measure") or "total")
     if measure not in {"total", "cash", "investing"}:
         raise MoneyProblem("Count cash, investing or both.")
-    data["goals"][str(year)] = {
+    key = goal_key(year, measure)
+    replaces = str(payload.get("replaces") or "")
+    if replaces and replaces != key:
+        data["goals"].pop(replaces, None)
+    data["goals"][key] = {
+        "year": year,
         "target_wealth": str(target),
         "label": str(payload.get("label") or "")[:120],
         "measure": measure,
@@ -388,8 +422,8 @@ def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     return build_money(db)
 
 
-def delete_goal(db: Session, year: int) -> dict[str, Any]:
+def delete_goal(db: Session, goal_id: str) -> dict[str, Any]:
     data = _load(db)
-    data["goals"].pop(str(year), None)
+    data["goals"].pop(str(goal_id), None)
     _save(db, data)
     return build_money(db)

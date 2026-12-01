@@ -125,9 +125,9 @@ def save_goal(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[st
     return _money(lambda: money_service.save_goal(db, payload))
 
 
-@router.delete("/money/goal/{year}")
-def delete_goal(year: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return _money(lambda: money_service.delete_goal(db, year))
+@router.delete("/money/goal/{goal_id}")
+def delete_goal(goal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _money(lambda: money_service.delete_goal(db, goal_id))
 
 
 def _budget(call: Any) -> dict[str, Any]:

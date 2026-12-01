@@ -220,7 +220,8 @@ def test_wealth_target_can_count_cash_or_investing(db: Session) -> None:
     out = money_service.save_goal(
         db, {"year": 2027, "target_wealth": "100000", "measure": "investing"}
     )
-    assert Decimal(out["goals"][0]["current"]) == Decimal(out["months"][-1]["investments"])
+    investing = next(g for g in out["goals"] if g["measure"] == "investing")
+    assert Decimal(investing["current"]) == Decimal(out["months"][-1]["investments"])
     with pytest.raises(money_service.MoneyProblem):
         money_service.save_goal(db, {"year": 2027, "target_wealth": "1", "measure": "gold"})
 
@@ -234,3 +235,24 @@ def test_pot_opening_balance_counts_towards_wealth(db: Session) -> None:
     )
     after = Decimal(money_service.build_money(db)["wealth_now"])
     assert after - before == Decimal(20000)
+
+
+def test_targets_per_kind_and_projection_from_plan(db: Session) -> None:
+    from app.services import money_service
+
+    bs.save_category(db, {"name": "Pot", "type": "savings", "amount": "1000", "start": "2026-12"})
+    money_service.save_goal(db, {"year": 2027, "target_wealth": "100000"})
+    out = money_service.save_goal(db, {"year": 2027, "target_wealth": "5000", "measure": "cash"})
+    kinds = {(g["year"], g["measure"]) for g in out["goals"]}
+    assert {(2027, "total"), (2027, "cash")} <= kinds  # both kept
+    cash = next(g for g in out["goals"] if g["id"] == "2027-cash")
+    assert cash["pace_source"] == "plan"
+    # Jan..Dec 2027 of 1 000 a month on top of today's cash
+    assert Decimal(cash["projected"]) - Decimal(cash["current"]) == Decimal(12000)
+    assert cash["status"] == "on_track"
+    out = money_service.save_goal(
+        db, {"year": 2027, "target_wealth": "5000", "measure": "investing", "replaces": "2027-cash"}
+    )
+    assert "2027-cash" not in {g["id"] for g in out["goals"]}
+    out = money_service.delete_goal(db, "2027-investing")
+    assert "2027-investing" not in {g["id"] for g in out["goals"]}
