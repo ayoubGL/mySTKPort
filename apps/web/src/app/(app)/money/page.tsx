@@ -1,6 +1,17 @@
 "use client";
 
-import { Check, Loader2, Plus, Target, Trash2, Wallet, X } from "lucide-react";
+import {
+  Check,
+  Layers,
+  Loader2,
+  Pencil,
+  Plus,
+  Target,
+  Trash2,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
+import { motion } from "motion/react";
 import { useState } from "react";
 
 import { ErrorState } from "@/components/common/error-state";
@@ -28,6 +39,7 @@ import {
   type CategoryInput,
   type MoneyGoal,
   type MoneyPayload,
+  type WealthMeasure,
 } from "@/lib/simple-api";
 import { cn, formatPercent, parseNumber } from "@/lib/utils";
 
@@ -60,29 +72,173 @@ const goalStatus: Record<MoneyGoal["status"], { label: string; className: string
   missed: { label: "Missed", className: "bg-danger-soft text-danger" },
 };
 
+const measureMeta: Record<
+  WealthMeasure,
+  { label: string; short: string; dot: string; icon: typeof Wallet }
+> = {
+  total: { label: "Cash + investing", short: "Both", dot: "bg-accent", icon: Layers },
+  cash: { label: "Cash only", short: "Cash", dot: "bg-chart-3", icon: Wallet },
+  investing: { label: "Investing only", short: "Investing", dot: "bg-chart-1", icon: TrendingUp },
+};
+
+/** Total wealth, split into cash and investing. */
+function WealthStat({ data }: { data: MoneyPayload }) {
+  const wealth = parseNumber(data.wealth_now);
+  const cash = parseNumber(data.cash_savings_now);
+  const investing = wealth - cash;
+  const cashShare = wealth > 0 ? Math.max(0, Math.min(1, cash / wealth)) : 0;
+  const rows = [
+    { label: "Cash", value: cash, dot: "bg-chart-3" },
+    { label: "Investing", value: investing, dot: "bg-chart-1" },
+  ];
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="text-muted text-[11px] font-medium">Total wealth</div>
+      <div className="text-foreground mt-1.5 text-[22px] font-semibold tracking-[-0.03em] tabular-nums sm:text-[24px]">
+        <Money value={wealth} decimals={0} />
+      </div>
+      <div className="bg-border/60 mt-2.5 flex h-1.5 overflow-hidden rounded-full">
+        <motion.div
+          className="bg-chart-3 h-full"
+          initial={{ width: 0 }}
+          animate={{ width: `${cashShare * 100}%` }}
+          transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+        />
+        <motion.div
+          className="bg-chart-1 h-full"
+          initial={{ width: 0 }}
+          animate={{ width: `${(1 - cashShare) * 100}%` }}
+          transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+        />
+      </div>
+      <div className="mt-2 space-y-1">
+        {rows.map((row) => (
+          <div key={row.label} className="flex items-center gap-1.5 text-[11.5px]">
+            <span className={cn("size-1.5 rounded-full", row.dot)} />
+            <span className="text-muted">{row.label}</span>
+            <span className="text-foreground-soft ml-auto font-medium tabular-nums">
+              <Money value={row.value} decimals={0} />
+            </span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+type TargetDraft = { year: string; target: string; label: string; measure: WealthMeasure };
+
 function Goals({ data }: { data: MoneyPayload }) {
-  const [adding, setAdding] = useState(false);
   const thisYear = new Date().getFullYear();
-  const [year, setYear] = useState(String(thisYear));
-  const [target, setTarget] = useState("");
-  const [label, setLabel] = useState("");
+  const blank = (): TargetDraft => ({
+    year: String(Math.max(thisYear, ...data.goals.map((g) => g.year + 1))),
+    target: "",
+    label: "",
+    measure: "total",
+  });
+  const [draft, setDraft] = useState<TargetDraft | null>(null);
+  const [editingYear, setEditingYear] = useState<number | null>(null);
   const save = useMoneyMutation(simpleApi.saveGoal);
   const remove = useMoneyMutation(simpleApi.deleteGoal);
 
-  const submit = (event: React.FormEvent) => {
-    event.preventDefault();
-    save.mutate(
-      { year: Number(year), target_wealth: target, label },
-      {
-        onSuccess: () => {
-          setAdding(false);
-          setTarget("");
-          setLabel("");
-          setYear(String(Number(year) + 1));
-        },
-      },
+  const open = (goal?: MoneyGoal) => {
+    save.reset();
+    setEditingYear(goal?.year ?? null);
+    setDraft(
+      goal
+        ? {
+            year: String(goal.year),
+            target: String(parseNumber(goal.target_wealth)),
+            label: goal.label,
+            measure: goal.measure,
+          }
+        : blank(),
     );
   };
+  const close = () => {
+    setDraft(null);
+    setEditingYear(null);
+  };
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!draft) return;
+    const year = Number(draft.year);
+    const run = () =>
+      save.mutate(
+        { year, target_wealth: draft.target, label: draft.label, measure: draft.measure },
+        { onSuccess: close },
+      );
+    // Moving a target to another year replaces the old one.
+    if (editingYear !== null && editingYear !== year)
+      remove.mutate(editingYear, { onSuccess: run });
+    else run();
+  };
+
+  const form = draft ? (
+    <motion.form
+      initial={{ opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      onSubmit={submit}
+      className="bg-surface/70 border-border mt-4 space-y-3 rounded-2xl border p-4"
+    >
+      <div className="grid gap-3 sm:grid-cols-[90px_1fr_1fr]">
+        <div>
+          <Label htmlFor="g-year">Year</Label>
+          <Input
+            id="g-year"
+            type="number"
+            min={thisYear}
+            value={draft.year}
+            onChange={(e) => setDraft({ ...draft, year: e.target.value })}
+          />
+        </div>
+        <div>
+          <Label htmlFor="g-target">Amount by the end of the year</Label>
+          <Input
+            id="g-target"
+            inputMode="decimal"
+            placeholder="100 000"
+            value={draft.target}
+            onChange={(e) => setDraft({ ...draft, target: e.target.value })}
+            required
+            autoFocus
+          />
+        </div>
+        <div>
+          <Label htmlFor="g-label">Name (optional)</Label>
+          <Input
+            id="g-label"
+            placeholder="Buffer, flat, freedom…"
+            value={draft.label}
+            onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="text-foreground-soft text-[12px] font-medium">Counts</span>
+          <Segmented
+            size="sm"
+            options={(["total", "cash", "investing"] as const).map((m) => ({
+              value: m,
+              label: measureMeta[m].short,
+            }))}
+            value={draft.measure}
+            onChange={(measure) => setDraft({ ...draft, measure })}
+          />
+        </div>
+        <div className="flex gap-1.5">
+          <Button type="button" variant="ghost" size="sm" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={save.isPending || remove.isPending}>
+            {save.isPending ? <Loader2 className="animate-spin" /> : <Check />} Save
+          </Button>
+        </div>
+      </div>
+      {save.isError ? <p className="text-danger text-[12px]">{errorMessage(save.error)}</p> : null}
+    </motion.form>
+  ) : null;
 
   return (
     <Card className="p-5 sm:p-6">
@@ -90,41 +246,53 @@ function Goals({ data }: { data: MoneyPayload }) {
         <div className="flex items-center gap-2">
           <Target className="text-accent size-4" />
           <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">
-            Total wealth by year
+            Wealth targets
           </h2>
         </div>
-        {!adding ? (
-          <Button size="sm" variant="soft" onClick={() => setAdding(true)}>
+        {!draft ? (
+          <Button size="sm" variant="soft" onClick={() => open()}>
             <Plus /> Add target
           </Button>
         ) : null}
       </div>
 
-      {data.goals.length === 0 && !adding ? (
-        <p className="text-muted mt-4 text-[12.5px] leading-relaxed">
-          Set how much you want to have in total by the end of a year, for example{" "}
-          <span className="text-foreground-soft">100 000 kr by {thisYear + 1}</span>. You&apos;ll
-          see what to save each month to get there.
+      {data.goals.length === 0 && !draft ? (
+        <p className="text-muted mt-3 text-[12.5px] leading-relaxed">
+          How much do you want by the end of a year? For example{" "}
+          <span className="text-foreground-soft">100 000 kr in cash by {thisYear + 1}</span>. Count
+          cash, investing or both, and see what to put aside each month.
         </p>
       ) : null}
 
-      <ul className="mt-4 space-y-4">
+      <ul className="mt-4 grid gap-3 md:grid-cols-2">
         {data.goals.map((goal) => {
+          if (editingYear === goal.year) return null;
           const status = goalStatus[goal.status];
+          const meta = measureMeta[goal.measure];
           const pct = parseNumber(goal.progress);
           return (
-            <li key={goal.year}>
-              <div className="flex items-baseline justify-between gap-3">
-                <div className="min-w-0">
-                  <span className="text-foreground text-[14px] font-semibold tabular-nums">
-                    {goal.year}
+            <li key={goal.year} className="border-border group rounded-2xl border p-4">
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => open(goal)}
+                  className="focus-ring min-w-0 rounded text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-foreground text-[15px] font-semibold tabular-nums">
+                      {goal.year}
+                    </span>
+                    {goal.label ? (
+                      <span className="text-muted truncate text-[12.5px]">{goal.label}</span>
+                    ) : null}
+                    <Pencil className="text-muted-2 size-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                  </div>
+                  <span className="bg-surface text-foreground-soft mt-1 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium">
+                    <meta.icon className="size-3" />
+                    {meta.label}
                   </span>
-                  <span className="text-muted ml-2 text-[12.5px]">
-                    <Money value={goal.target_wealth} decimals={0} />
-                    {goal.label ? ` · ${goal.label}` : ""}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
+                </button>
+                <div className="flex items-center gap-1">
                   <span
                     className={cn(
                       "rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
@@ -136,94 +304,60 @@ function Goals({ data }: { data: MoneyPayload }) {
                   <button
                     type="button"
                     onClick={() => remove.mutate(goal.year)}
-                    className="focus-ring text-muted-2 hover:text-danger rounded-full p-1"
-                    aria-label={`Delete ${goal.year} goal`}
+                    className="focus-ring text-muted-2 hover:text-danger rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
+                    aria-label={`Delete ${goal.year} target`}
                   >
                     <Trash2 className="size-3.5" />
                   </button>
                 </div>
               </div>
-              <div className="bg-border/70 mt-2 h-2 overflow-hidden rounded-full">
-                <div
-                  className="bg-accent h-full rounded-full transition-[width] duration-700"
-                  style={{ width: `${Math.max(2, pct * 100)}%` }}
+              <div className="mt-3 flex items-baseline justify-between text-[12px]">
+                <span className="text-muted">
+                  <Money
+                    value={goal.current}
+                    decimals={0}
+                    className="text-foreground font-semibold"
+                  />{" "}
+                  of <Money value={goal.target_wealth} decimals={0} />
+                </span>
+                <span className="text-foreground-soft text-[11.5px] font-medium tabular-nums">
+                  {formatPercent(pct, { decimals: 0 })}
+                </span>
+              </div>
+              <div className="bg-border/70 mt-1.5 h-1.5 overflow-hidden rounded-full">
+                <motion.div
+                  className={cn("h-full rounded-full", meta.dot)}
+                  initial={{ width: 0 }}
+                  animate={{ width: `${Math.max(2, pct * 100)}%` }}
+                  transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
-              <div className="text-muted mt-1.5 flex justify-between text-[11.5px]">
-                <span>{formatPercent(pct, { decimals: 0 })} there</span>
+              <div className="text-muted mt-2 text-[11.5px]">
                 {goal.status === "reached" ? (
-                  <span>Done 🎉</span>
+                  "Done 🎉"
                 ) : goal.months_left > 0 ? (
-                  <span>
-                    Save{" "}
+                  <>
+                    Put aside{" "}
                     <Money
                       value={goal.needed_per_month}
                       decimals={0}
                       className="text-foreground font-medium"
                     />{" "}
-                    / month · {goal.months_left} months left
-                  </span>
+                    a month · {goal.months_left} months left
+                    {parseNumber(goal.pace_per_month) > 0 ? (
+                      <span className="text-muted-2">
+                        {" "}
+                        · you do <Money value={goal.pace_per_month} decimals={0} />
+                      </span>
+                    ) : null}
+                  </>
                 ) : null}
               </div>
             </li>
           );
         })}
       </ul>
-
-      {adding ? (
-        <form
-          onSubmit={submit}
-          className="border-border mt-4 grid gap-3 border-t pt-4 sm:grid-cols-[90px_1fr_1fr_auto] sm:items-end"
-        >
-          <div>
-            <Label htmlFor="g-year">Year</Label>
-            <Input
-              id="g-year"
-              type="number"
-              min={thisYear}
-              value={year}
-              onChange={(e) => setYear(e.target.value)}
-            />
-          </div>
-          <div>
-            <Label htmlFor="g-target">Total wealth by end of year</Label>
-            <Input
-              id="g-target"
-              inputMode="decimal"
-              placeholder="100 000"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <Label htmlFor="g-label">Name (optional)</Label>
-            <Input
-              id="g-label"
-              placeholder="Buffer, flat, car…"
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-          <div className="flex gap-1">
-            <Button type="submit" disabled={save.isPending}>
-              {save.isPending ? <Loader2 className="animate-spin" /> : <Check />} Save
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setAdding(false)}
-              aria-label="Cancel"
-            >
-              <X />
-            </Button>
-          </div>
-          {save.isError ? (
-            <p className="text-danger text-[12px] sm:col-span-4">{errorMessage(save.error)}</p>
-          ) : null}
-        </form>
-      ) : null}
+      {form}
     </Card>
   );
 }
@@ -298,9 +432,7 @@ export default function MoneyPage() {
       </header>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Total wealth" hint="Savings + investments">
-          <Money value={data.wealth_now} decimals={0} />
-        </Stat>
+        <WealthStat data={data} />
         <Stat label="Put aside this month" hint="Savings goals, pots + stocks">
           <Money value={savedNow ?? data.avg_saved} decimals={0} />
         </Stat>

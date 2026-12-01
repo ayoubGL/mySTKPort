@@ -204,3 +204,33 @@ def test_deleting_checked_pot_keeps_money_as_other(db: Session) -> None:
     assert out["checkpoint"]["other"] == "2000"
     assert pot not in out["checkpoint"]["balances"]
     assert bs.checkpoint_total(db) == before
+
+
+def test_wealth_target_can_count_cash_or_investing(db: Session) -> None:
+    from app.services import money_service
+
+    bs.save_category(
+        db, {"name": "Pot", "type": "savings", "amount": "1000", "start_balance": "5000"}
+    )
+    out = money_service.save_goal(db, {"year": 2027, "target_wealth": "100000", "measure": "cash"})
+    goal = out["goals"][0]
+    cash = Decimal(out["wealth_now"]) - Decimal(out["months"][-1]["investments"])
+    assert goal["measure"] == "cash"
+    assert Decimal(goal["current"]) == cash
+    out = money_service.save_goal(
+        db, {"year": 2027, "target_wealth": "100000", "measure": "investing"}
+    )
+    assert Decimal(out["goals"][0]["current"]) == Decimal(out["months"][-1]["investments"])
+    with pytest.raises(money_service.MoneyProblem):
+        money_service.save_goal(db, {"year": 2027, "target_wealth": "1", "measure": "gold"})
+
+
+def test_pot_opening_balance_counts_towards_wealth(db: Session) -> None:
+    from app.services import money_service
+
+    before = Decimal(money_service.build_money(db)["wealth_now"])
+    bs.save_category(
+        db, {"name": "Pot", "type": "savings", "amount": "0", "start_balance": "20000"}
+    )
+    after = Decimal(money_service.build_money(db)["wealth_now"])
+    assert after - before == Decimal(20000)

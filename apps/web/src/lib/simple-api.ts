@@ -66,10 +66,15 @@ export type MoneyMonth = {
   wealth: string;
 };
 
+export type WealthMeasure = "total" | "cash" | "investing";
+
 export type MoneyGoal = {
   year: number;
   target_wealth: string;
   label: string;
+  measure: WealthMeasure;
+  current: string;
+  pace_per_month: string;
   months_left: number;
   gap: string;
   needed_per_month: string;
@@ -128,8 +133,12 @@ export const simpleApi = {
     request<MoneyPayload>(`/money/month/${month}`, { method: "DELETE" }),
   saveProfile: (payload: { start_savings?: string; start_month?: string }) =>
     request<MoneyPayload>("/money/profile", json("PUT", payload)),
-  saveGoal: (payload: { year: number; target_wealth: string; label?: string }) =>
-    request<MoneyPayload>("/money/goal", json("PUT", payload)),
+  saveGoal: (payload: {
+    year: number;
+    target_wealth: string;
+    label?: string;
+    measure?: WealthMeasure;
+  }) => request<MoneyPayload>("/money/goal", json("PUT", payload)),
   deleteGoal: (year: number) => request<MoneyPayload>(`/money/goal/${year}`, { method: "DELETE" }),
 };
 

@@ -668,6 +668,18 @@ def goal_opening_cash(db: Session) -> Decimal:
     return sum((_goal_base(g, _goal_links(data, g["id"]), checkpoint) for g in data["goals"]), ZERO)
 
 
+def pot_opening_cash(db: Session) -> Decimal:
+    """What savings pots already held when they were added ("already in this pot")."""
+    return sum(
+        (
+            _dec(c.get("start_balance"))
+            for c in _load(db)["categories"]
+            if c.get("type") == "savings" and not c.get("invest")
+        ),
+        ZERO,
+    )
+
+
 def checkpoint_total(db: Session) -> tuple[str, Decimal] | None:
     """(month, total cash in pots + other savings) at the last balance check, plus pots
     created after the check (they weren't in it) up to that month."""

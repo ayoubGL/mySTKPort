@@ -158,7 +158,9 @@ def build_money(db: Session) -> dict[str, Any]:
     checkpoint = budget_service.checkpoint_total(db)
 
     goal_cash = budget_service.goal_opening_cash(db)
-    cash = _dec(data["start_savings"]) + goal_cash
+    # Before any balance check, pots start from what they already held. A check
+    # replaces all of that with the real balances.
+    cash = _dec(data["start_savings"]) + goal_cash + budget_service.pot_opening_cash(db)
     rows: list[dict[str, Any]] = []
     for key in keys:
         entry = months.get(key) or {}
@@ -169,16 +171,19 @@ def build_money(db: Session) -> dict[str, Any]:
             spending = _spending(entry)
             saved = income - spending
             # Money moved into Nordnet already shows up in the investment value.
-            cash += saved - broker_flows.get(key, ZERO)
+            to_invest = broker_flows.get(key, ZERO)
+            to_cash = saved - to_invest
+            cash += to_cash
             source = "manual"
         elif flow is not None and flow["income"] > 0:
             income = flow["income"]
             saved = flow["saving"] + flow["invest"]
             spending = flow["allocated"] - saved
-            cash += flow["saving"]
+            to_cash, to_invest = flow["saving"], flow["invest"]
+            cash += to_cash
             source = "budget"
         else:
-            income = spending = saved = ZERO
+            income = spending = saved = to_cash = to_invest = ZERO
             source = None
         if checkpoint is not None and key == min(checkpoint[0], keys[-1]):
             # A balance check replaces the computed cash with what is really there.
@@ -191,6 +196,8 @@ def build_money(db: Session) -> dict[str, Any]:
                 "income": str(money(income)),
                 "spending": str(money(spending)),
                 "saved": str(money(saved)),
+                "to_cash": str(money(to_cash)),
+                "to_invest": str(money(to_invest)),
                 "savings_rate": str((saved / income).quantize(Decimal("0.001")))
                 if income > 0
                 else None,
@@ -215,19 +222,32 @@ def build_money(db: Session) -> dict[str, Any]:
     avg_saved = sum((Decimal(r["saved"]) for r in recent), ZERO) / len(recent) if recent else ZERO
     wealth_now = Decimal(rows[-1]["wealth"]) if rows else investments_now
 
+    def _avg(field: str) -> Decimal:
+        return sum((Decimal(r[field]) for r in recent), ZERO) / len(recent) if recent else ZERO
+
+    invest_value_now = Decimal(rows[-1]["investments"]) if rows else investments_now
+    # What each kind of target counts, and how fast that grows a month.
+    measures = {
+        "total": (wealth_now, avg_saved),
+        "cash": (wealth_now - invest_value_now, _avg("to_cash")),
+        "investing": (invest_value_now, _avg("to_invest")),
+    }
+
     today = date.today()
     goals_out = []
     for year_text, goal in sorted(data["goals"].items()):
         year = int(year_text)
         target = _dec(goal.get("target_wealth"))
+        measure = goal.get("measure") if goal.get("measure") in measures else "total"
+        value_now, pace = measures[measure]
         months_left = max(0, (year - today.year) * 12 + (12 - today.month) + 1)
-        gap = target - wealth_now
+        gap = target - value_now
         needed = money(gap / months_left) if months_left and gap > 0 else ZERO
         if gap <= 0:
             status = "reached"
         elif months_left == 0:
             status = "missed"
-        elif avg_saved >= needed:
+        elif pace >= needed:
             status = "on_track"
         else:
             status = "behind"
@@ -236,11 +256,14 @@ def build_money(db: Session) -> dict[str, Any]:
                 "year": year,
                 "target_wealth": str(money(target)),
                 "label": goal.get("label") or "",
+                "measure": measure,
+                "current": str(money(value_now)),
+                "pace_per_month": str(money(pace)),
                 "months_left": months_left,
                 "gap": str(money(max(ZERO, gap))),
                 "needed_per_month": str(needed),
                 "progress": str(
-                    min(Decimal(1), max(ZERO, wealth_now / target)).quantize(Decimal("0.001"))
+                    min(Decimal(1), max(ZERO, value_now / target)).quantize(Decimal("0.001"))
                 )
                 if target > 0
                 else "0",
@@ -353,9 +376,13 @@ def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     target = _dec(payload.get("target_wealth"))
     if target <= 0:
         raise MoneyProblem("The goal must be a positive amount.")
+    measure = str(payload.get("measure") or "total")
+    if measure not in {"total", "cash", "investing"}:
+        raise MoneyProblem("Count cash, investing or both.")
     data["goals"][str(year)] = {
         "target_wealth": str(target),
         "label": str(payload.get("label") or "")[:120],
+        "measure": measure,
     }
     _save(db, data)
     return build_money(db)
