@@ -173,8 +173,9 @@ def _pot_balance(
     checkpoint: dict[str, Any] | None,
 ) -> Decimal:
     """What is in a pot now: the last balance check plus contributions after it,
-    or (without a check) the opening balance plus every contribution so far."""
-    if checkpoint:
+    or (without a check) the opening balance plus every contribution so far.
+    A pot created after the check was not part of it, so it counts from its start."""
+    if checkpoint and category["id"] in (checkpoint.get("balances") or {}):
         base = _dec((checkpoint.get("balances") or {}).get(category["id"]))
         after = checkpoint["month"]
         return base + sum((v for k, v in series.items() if after < k <= now), ZERO)
@@ -328,7 +329,16 @@ def _goal_view(
         "status": status,
         "suggestion": suggestion,
         "categories": [
-            {"id": c["id"], "name": c["name"], "amount": str(money(_planned(c, open_from)))}
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "amount": str(money(_planned(c, open_from))),
+                "start": c.get("start"),
+                "end": c.get("end"),
+                "in_so_far": str(
+                    money(sum((v for k, v in series[c["id"]].items() if k <= now), ZERO))
+                ),
+            }
             for c in links
         ],
     }
@@ -659,11 +669,25 @@ def goal_opening_cash(db: Session) -> Decimal:
 
 
 def checkpoint_total(db: Session) -> tuple[str, Decimal] | None:
-    """(month, total cash in pots + other savings) from the last balance check."""
-    checkpoint = _load(db).get("checkpoint")
+    """(month, total cash in pots + other savings) at the last balance check, plus pots
+    created after the check (they weren't in it) up to that month."""
+    data = _load(db)
+    checkpoint = data.get("checkpoint")
     if not checkpoint:
         return None
-    return checkpoint["month"], _dec(checkpoint.get("actual"))
+    month = checkpoint["month"]
+    covered = checkpoint.get("balances") or {}
+    newer = [
+        c
+        for c in data["categories"]
+        if c.get("type") == "savings" and not c.get("invest") and c["id"] not in covered
+    ]
+    extra = ZERO
+    if newer:
+        keys = _range(data)
+        series = all_series(data, keys)
+        extra = sum((_pot_balance(c, series[c["id"]], month, None) for c in newer), ZERO)
+    return month, _dec(checkpoint.get("actual")) + extra
 
 
 def first_month(db: Session) -> str | None:
@@ -792,16 +816,67 @@ def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     return build_budget(db)
 
 
-def delete_goal(db: Session, goal_id: str) -> dict[str, Any]:
+def delete_goal(db: Session, goal_id: str, with_categories: bool = False) -> dict[str, Any]:
+    """Delete a goal. Its categories either become general savings (the money keeps
+    counting) or are deleted with it."""
     data = _load(db)
     if not any(g["id"] == goal_id for g in data["goals"]):
         raise BudgetProblem("Goal not found.", status_code=404)
     data["goals"] = [g for g in data["goals"] if g["id"] != goal_id]
-    for category in data["categories"]:
-        if category.get("goal_id") == goal_id:
-            category["goal_id"] = None
+    if with_categories:
+        data["categories"] = [c for c in data["categories"] if c.get("goal_id") != goal_id]
+    else:
+        for category in data["categories"]:
+            if category.get("goal_id") == goal_id:
+                category["goal_id"] = None
     _save(db, data)
     return build_budget(db)
+
+
+def add_to_goal(db: Session, goal_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Put a one-off amount towards a goal in one month. It goes on top of the goal's
+    category for that month; without a category, a one-month one is created."""
+    data = _load(db)
+    goal = next((g for g in data["goals"] if g["id"] == goal_id), None)
+    if goal is None:
+        raise BudgetProblem("Goal not found.", status_code=404)
+    amount = _dec(payload.get("amount"))
+    if amount <= 0:
+        raise BudgetProblem("Use an amount above 0.")
+    key = month_key(payload.get("month") or current_month(data))
+    links = _goal_links(data, goal_id)
+    if not links:
+        data["categories"].append(
+            {
+                "id": uuid.uuid4().hex[:10],
+                "name": goal.get("name") or "Goal",
+                "type": "savings",
+                "amount": str(amount),
+                "start": key,
+                "end": key,
+                "overrides": {},
+                "invest": False,
+                "goal_id": goal_id,
+                "target": None,
+                "target_date": None,
+                "start_balance": "0",
+                "debt_balance": None,
+            }
+        )
+        _save(db, data)
+        return build_budget(db)
+    # Prefer the category already paying in that month, else the main (largest) one.
+    active = [c for c in links if _planned(c, key) > 0]
+    target = max(active or links, key=lambda c: (_planned(c, key), _dec(c.get("amount"))))
+    return set_cell(
+        db,
+        {
+            "category_id": target["id"],
+            "month": key,
+            "amount": str(_planned(target, key) + amount),
+            "scope": "month",
+        },
+    )
 
 
 def delete_category(db: Session, category_id: str) -> dict[str, Any]:

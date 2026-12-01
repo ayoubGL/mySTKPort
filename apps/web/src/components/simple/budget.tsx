@@ -11,6 +11,8 @@ import {
   PartyPopper,
   Pencil,
   PiggyBank,
+  MoreHorizontal,
+  Repeat,
   Plus,
   Target,
   Trash2,
@@ -489,7 +491,7 @@ export function MonthView({
                             <span className="text-muted-2 text-[10.5px]">
                               {c.debt.paid_off_after === month
                                 ? "last payment"
-                                : `until ${monthLabel(c.debt.paid_off_after)}`}
+                                : `until ${monthLabel(c.debt.paid_off_after, "long")}`}
                             </span>
                           ) : null}
                           <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
@@ -867,6 +869,7 @@ export function SavingsCard({
     open: false,
     goal: null,
   });
+  const [deleting, setDeleting] = useState<BudgetGoal | null>(null);
   const general = data.categories.filter((c) => c.type === "savings" && !c.invest && !c.goal_id);
   const stocks = data.categories.filter((c) => c.type === "savings" && c.invest);
   const pots = data.categories.filter((c) => c.type === "savings" && !c.invest);
@@ -938,7 +941,9 @@ export function SavingsCard({
                 key={g.id}
                 goal={g}
                 categories={data.categories}
+                currentMonth={data.current_month}
                 onEdit={() => setGoalDialog({ open: true, goal: g })}
+                onDelete={() => setDeleting(g)}
                 onAddCategory={onAddCategory}
                 onEditCategory={onEditCategory}
               />
@@ -1011,7 +1016,9 @@ export function SavingsCard({
         goal={goalDialog.goal}
         minMonth={data.current_month}
         onOpenChange={(open) => setGoalDialog((d) => ({ ...d, open }))}
+        onDelete={setDeleting}
       />
+      <DeleteGoalDialog goal={deleting} onOpenChange={(open) => !open && setDeleting(null)} />
     </Card>
   );
 }
@@ -1258,7 +1265,7 @@ export function CategoryDialog({
             <div className="space-y-3">
               <div>
                 <Label>Where does the money go?</Label>
-                <div className="grid gap-1.5">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5" role="radiogroup">
                   <DestinationOption
                     selected={dest === "general"}
                     onClick={() => pickDest("general")}
@@ -1452,7 +1459,7 @@ function DestinationOption({
       aria-checked={selected}
       onClick={onClick}
       className={cn(
-        "focus-ring flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
+        "focus-ring flex w-full min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
         selected
           ? "border-accent bg-accent-soft"
           : cn(
@@ -1678,14 +1685,15 @@ export function GoalDialog({
   goal,
   minMonth,
   onOpenChange,
+  onDelete,
 }: {
   open: boolean;
   goal: BudgetGoal | null;
   minMonth: string;
   onOpenChange: (open: boolean) => void;
+  onDelete?: (goal: BudgetGoal) => void;
 }) {
   const save = useBudgetMutation(budgetApi.saveGoal);
-  const remove = useBudgetMutation(budgetApi.deleteGoal);
   const [form, setForm] = useState<GoalInput>({ name: "", target: "" });
 
   useEffect(() => {
@@ -1777,9 +1785,12 @@ export function GoalDialog({
                 type="button"
                 variant="ghost"
                 className="text-danger"
-                onClick={() => remove.mutate(goal.id, { onSuccess: () => onOpenChange(false) })}
+                onClick={() => {
+                  onOpenChange(false);
+                  onDelete?.(goal);
+                }}
               >
-                <Trash2 /> Delete
+                <Trash2 /> Delete goal
               </Button>
             ) : (
               <span />
@@ -1798,90 +1809,161 @@ const goalStatusMeta: Record<BudgetGoal["status"], { label: string; cls: string 
   reached: { label: "Reached", cls: "bg-healthy-soft text-healthy" },
   on_track: { label: "On track", cls: "bg-healthy-soft text-healthy" },
   behind: { label: "Behind", cls: "bg-watch-soft text-watch" },
-  not_started: { label: "Not planned", cls: "bg-surface text-muted" },
+  not_started: { label: "Not planned yet", cls: "bg-surface text-muted" },
   missed: { label: "Date passed", cls: "bg-danger-soft text-danger" },
 };
+
+function describeLink(link: BudgetGoal["categories"][number], currentMonth: string) {
+  const monthly = parseNumber(link.amount);
+  if (link.start && link.end && link.start === link.end) {
+    return `${formatNOK(link.in_so_far || link.amount, { decimals: 0 })} in ${monthLabel(link.start, "long")}`;
+  }
+  if (monthly > 0) {
+    const from =
+      link.start && link.start > currentMonth ? ` from ${monthLabel(link.start, "long")}` : "";
+    const until = link.end ? ` until ${monthLabel(link.end, "long")}` : "";
+    return `+${formatNOK(monthly, { decimals: 0 })} a month${from}${until}`;
+  }
+  return parseNumber(link.in_so_far) > 0
+    ? `${formatNOK(link.in_so_far, { decimals: 0 })} put in, finished`
+    : "paused";
+}
 
 function GoalItem({
   goal: g,
   categories,
+  currentMonth,
   onEdit,
+  onDelete,
   onAddCategory,
   onEditCategory,
 }: {
   goal: BudgetGoal;
   categories: BudgetCategory[];
+  currentMonth: string;
   onEdit: () => void;
+  onDelete: () => void;
   onAddCategory: (preset: Partial<CategoryInput>) => void;
   onEditCategory: (c: BudgetCategory) => void;
 }) {
   const byId = new Map(categories.map((c) => [c.id, c]));
-  const pct = parseNumber(g.progress);
+  const pct = Math.min(1, parseNumber(g.progress));
   const status = goalStatusMeta[g.status];
   const short = parseNumber(g.shortfall_per_month);
-  const presetAmount = g.status === "not_started" ? parseNumber(g.needed_per_month) : short;
+  const needed = parseNumber(g.needed_per_month);
+  const presetAmount = g.status === "not_started" ? needed : short;
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState(false);
+  const addRef = useRef<HTMLDivElement>(null);
+  const [adding, setAdding] = useState(false);
+
   return (
-    <li className="border-border rounded-2xl border p-4">
-      <div className="flex items-start justify-between gap-2">
-        <button
-          type="button"
-          onClick={onEdit}
-          className="focus-ring group min-w-0 rounded text-left"
-        >
-          <div className="text-foreground flex items-center gap-1.5 text-[14px] font-semibold">
-            <span className="truncate">{g.name}</span>
-            <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-          </div>
-          <div className="text-muted text-[11.5px]">
-            <Money value={g.target} decimals={0} />
-            {g.target_date ? ` by ${monthLabel(g.target_date, "long")}` : ""}
-          </div>
-        </button>
-        <span
-          className={cn(
-            "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
-            status.cls,
-          )}
-        >
-          {status.label}
+    <li className="border-border bg-card relative flex flex-col rounded-2xl border p-4 transition-shadow hover:shadow-[0_1px_12px_rgba(0,0,0,0.04)]">
+      <div className="flex items-start gap-3">
+        <span className="bg-chart-1/10 text-chart-1 flex size-9 shrink-0 items-center justify-center rounded-xl">
+          <Target className="size-4" />
         </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="text-foreground truncate text-[14.5px] font-semibold tracking-[-0.01em]">
+              {g.name}
+            </span>
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                status.cls,
+              )}
+            >
+              {status.label}
+            </span>
+          </div>
+          <div className="text-muted mt-0.5 text-[12px] tabular-nums">
+            <span className="text-foreground font-medium">
+              <Money value={g.saved} decimals={0} />
+            </span>{" "}
+            of <Money value={g.target} decimals={0} />
+            {g.target_date ? ` · by ${monthLabel(g.target_date, "long")}` : ""}
+          </div>
+        </div>
+        <div ref={menuRef} className="relative -mt-1 -mr-1.5">
+          <button
+            type="button"
+            aria-label={`${g.name} options`}
+            onClick={() => setMenu((v) => !v)}
+            className="focus-ring text-muted-2 hover:bg-surface hover:text-foreground rounded-full p-1.5"
+          >
+            <MoreHorizontal className="size-4" />
+          </button>
+          <Popover
+            open={menu}
+            onClose={() => setMenu(false)}
+            anchor={menuRef}
+            align="end"
+            className="w-44 p-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMenu(false);
+                onEdit();
+              }}
+              className="focus-ring hover:bg-surface text-foreground flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px]"
+            >
+              <Pencil className="size-3.5" /> Edit goal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenu(false);
+                onDelete();
+              }}
+              className="focus-ring hover:bg-danger-soft text-danger flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px]"
+            >
+              <Trash2 className="size-3.5" /> Delete goal
+            </button>
+          </Popover>
+        </div>
       </div>
 
-      <div className="bg-border/70 mt-3 h-2 overflow-hidden rounded-full">
-        <div
-          className="bg-chart-1 h-full rounded-full transition-[width] duration-700"
-          style={{ width: `${Math.max(2, pct * 100)}%` }}
-        />
-      </div>
-      <div className="text-muted mt-1.5 flex justify-between text-[11.5px]">
-        <span>
-          <Money value={g.saved} decimals={0} className="text-foreground font-medium" /> saved ·{" "}
+      <div className="mt-3.5 flex items-center gap-2.5">
+        <div className="bg-border/70 h-2 flex-1 overflow-hidden rounded-full">
+          <motion.div
+            className="bg-chart-1 h-full rounded-full"
+            initial={{ width: 0 }}
+            animate={{ width: `${Math.max(2, pct * 100)}%` }}
+            transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+          />
+        </div>
+        <span className="text-foreground-soft w-9 text-right text-[11.5px] font-medium tabular-nums">
           {formatPercent(pct, { decimals: 0 })}
         </span>
-        {g.status !== "reached" && g.months_left > 0 ? (
-          <span>
-            {g.months_left} month{g.months_left === 1 ? "" : "s"} left
-          </span>
-        ) : null}
       </div>
 
       {g.target_date && g.status !== "reached" && g.status !== "missed" ? (
-        <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+        <div className="mt-3 grid grid-cols-3 gap-1.5 text-[10.5px]">
           <div className="bg-surface rounded-xl px-2.5 py-1.5">
-            <div className="text-muted-2">Needed / month</div>
-            <div className="text-foreground text-[13px] font-semibold tabular-nums">
-              <Money value={g.needed_per_month} decimals={0} />
+            <div className="text-muted-2">Needed</div>
+            <div className="text-foreground text-[12.5px] font-semibold tabular-nums">
+              {formatNOK(needed, { decimals: 0 })}
+              <span className="text-muted-2 font-normal">/mo</span>
             </div>
           </div>
           <div className="bg-surface rounded-xl px-2.5 py-1.5">
-            <div className="text-muted-2">Planned / month</div>
+            <div className="text-muted-2">Planned</div>
             <div
               className={cn(
-                "text-[13px] font-semibold tabular-nums",
+                "text-[12.5px] font-semibold tabular-nums",
                 short > 0 ? "text-watch" : "text-healthy",
               )}
             >
-              <Money value={g.planned_per_month} decimals={0} />
+              {formatNOK(g.planned_per_month, { decimals: 0 })}
+              <span className="text-muted-2 font-normal">/mo</span>
+            </div>
+          </div>
+          <div className="bg-surface rounded-xl px-2.5 py-1.5">
+            <div className="text-muted-2">Time left</div>
+            <div className="text-foreground text-[12.5px] font-semibold tabular-nums">
+              {g.months_left} mo
             </div>
           </div>
         </div>
@@ -1889,39 +1971,208 @@ function GoalItem({
 
       <p className="text-foreground-soft mt-3 text-[12px] leading-relaxed">{g.suggestion}</p>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        {g.categories.map((link) => {
-          const c = byId.get(link.id);
-          return (
-            <button
-              key={link.id}
-              type="button"
-              onClick={() => c && onEditCategory(c)}
-              className="focus-ring border-border text-foreground-soft hover:border-border-strong rounded-full border px-2.5 py-0.5 text-[11px]"
+      {g.categories.length ? (
+        <div className="mt-3">
+          <div className="text-muted-2 mb-1 text-[10px] font-semibold tracking-[0.1em] uppercase">
+            Money going in
+          </div>
+          <ul className="divide-border/70 divide-y">
+            {g.categories.map((link) => {
+              const c = byId.get(link.id);
+              return (
+                <li key={link.id}>
+                  <button
+                    type="button"
+                    onClick={() => c && onEditCategory(c)}
+                    className="focus-ring hover:bg-surface group -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-lg px-1.5 py-1.5 text-left"
+                  >
+                    <span className="bg-chart-1 size-1.5 shrink-0 rounded-full" />
+                    <span className="text-foreground truncate text-[12.5px]">{link.name}</span>
+                    <span className="text-muted ml-auto shrink-0 text-[11.5px] tabular-nums">
+                      {describeLink(link, currentMonth)}
+                    </span>
+                    <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+
+      {g.status !== "reached" ? (
+        <div className="mt-auto flex flex-wrap gap-1.5 pt-3.5">
+          <div ref={addRef} className="relative">
+            <Button type="button" size="sm" variant="soft" onClick={() => setAdding((v) => !v)}>
+              <Plus /> Add money
+            </Button>
+            <Popover
+              open={adding}
+              onClose={() => setAdding(false)}
+              anchor={addRef}
+              className="w-[260px]"
             >
-              {link.name} · {formatNOK(link.amount, { decimals: 0 })}/mo
-            </button>
-          );
-        })}
-        {g.status !== "reached" ? (
-          <button
+              <AddMoneyForm goal={g} currentMonth={currentMonth} onDone={() => setAdding(false)} />
+            </Popover>
+          </div>
+          <Button
             type="button"
+            size="sm"
+            variant="ghost"
             onClick={() =>
               onAddCategory({
-                name: g.categories.length ? `${g.name} extra` : g.name,
+                name: g.categories.length ? `${g.name} monthly` : g.name,
                 type: "savings",
                 goal_id: g.id,
                 amount: presetAmount > 0 ? String(Math.ceil(presetAmount / 50) * 50) : "",
                 start: g.first_open_month,
               })
             }
-            className="focus-ring bg-accent-soft text-accent hover:bg-accent-soft/70 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
           >
-            <Plus className="size-3" />
-            {g.categories.length ? "Add more" : "Plan it in the budget"}
-          </button>
-        ) : null}
-      </div>
+            <Repeat /> {g.categories.length ? "Monthly saving" : "Save monthly"}
+          </Button>
+        </div>
+      ) : null}
     </li>
+  );
+}
+
+/** One-off amount towards a goal, e.g. "I put 2 000 in for the bike this month". */
+function AddMoneyForm({
+  goal,
+  currentMonth,
+  onDone,
+}: {
+  goal: BudgetGoal;
+  currentMonth: string;
+  onDone: () => void;
+}) {
+  const add = useBudgetMutation((args: { amount: string; month: string }) =>
+    budgetApi.addToGoal(goal.id, args),
+  );
+  const [amount, setAmount] = useState("");
+  const [month, setMonth] = useState<string | null>(currentMonth);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const value = parseNumber(amount);
+  const after = parseNumber(goal.saved) + value;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (value > 0) add.mutate({ amount, month: month ?? currentMonth }, { onSuccess: onDone });
+      }}
+      className="space-y-2.5"
+    >
+      <div className="text-foreground text-[12.5px] font-semibold">Add money to {goal.name}</div>
+      <div className="grid grid-cols-[1fr_112px] gap-2">
+        <Input
+          ref={ref}
+          inputMode="decimal"
+          placeholder="2 000"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          className="h-9 text-right tabular-nums"
+        />
+        <MonthPicker value={month} onChange={setMonth} clearable={false} align="end" />
+      </div>
+      {value > 0 ? (
+        <p className="text-muted text-[11.5px]">
+          {goal.name} goes to{" "}
+          <span className="text-foreground font-medium tabular-nums">
+            {formatNOK(after, { decimals: 0 })}
+          </span>{" "}
+          (
+          {formatPercent(Math.min(1, after / Math.max(1, parseNumber(goal.target))), {
+            decimals: 0,
+          })}
+          )
+        </p>
+      ) : (
+        <p className="text-muted-2 text-[11px]">A one-off amount on top of the monthly plan.</p>
+      )}
+      {add.isError ? <p className="text-danger text-[11.5px]">{errorMessage(add.error)}</p> : null}
+      <Button type="submit" size="sm" className="w-full" disabled={value <= 0 || add.isPending}>
+        {add.isPending ? <Loader2 className="animate-spin" /> : <Check />} Add
+      </Button>
+    </form>
+  );
+}
+
+function DeleteGoalDialog({
+  goal,
+  onOpenChange,
+}: {
+  goal: BudgetGoal | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const remove = useBudgetMutation((args: { id: string; withCategories: boolean }) =>
+    budgetApi.deleteGoal(args.id, args.withCategories),
+  );
+  const [withCategories, setWithCategories] = useState(false);
+  useEffect(() => {
+    if (goal) {
+      setWithCategories(false);
+      remove.reset();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goal]);
+  const count = goal?.categories.length ?? 0;
+  return (
+    <Dialog open={!!goal} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-sm p-6">
+        <span className="bg-danger-soft text-danger flex size-10 items-center justify-center rounded-2xl">
+          <Trash2 className="size-4" />
+        </span>
+        <DialogTitle className="mt-3 text-[17px] font-semibold tracking-[-0.02em]">
+          Delete {goal?.name}?
+        </DialogTitle>
+        <p className="text-muted mt-1 text-[12.5px] leading-relaxed">
+          {count
+            ? `${formatNOK(goal?.saved ?? 0, { decimals: 0 })} is saved towards it through ${count} ${count === 1 ? "category" : "categories"}. What should happen to ${count === 1 ? "it" : "them"}?`
+            : "Nothing is linked to it, so nothing else changes."}
+        </p>
+        {count ? (
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-1.5" role="radiogroup">
+            <DestinationOption
+              selected={!withCategories}
+              onClick={() => setWithCategories(false)}
+              icon={<PiggyBank className="size-4" />}
+              title="Keep as general savings"
+              detail="The money and monthly saving stay"
+            />
+            <DestinationOption
+              selected={withCategories}
+              onClick={() => setWithCategories(true)}
+              icon={<Trash2 className="size-4" />}
+              title="Delete the categories too"
+              detail="Removes them from your budget"
+            />
+          </div>
+        ) : null}
+        {remove.isError ? (
+          <p className="text-danger mt-3 text-[12px]">{errorMessage(remove.error)}</p>
+        ) : null}
+        <div className="mt-5 flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            disabled={remove.isPending}
+            onClick={() =>
+              goal &&
+              remove.mutate(
+                { id: goal.id, withCategories },
+                { onSuccess: () => onOpenChange(false) },
+              )
+            }
+          >
+            {remove.isPending ? <Loader2 className="animate-spin" /> : <Trash2 />} Delete goal
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

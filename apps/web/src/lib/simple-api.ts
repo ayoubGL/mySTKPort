@@ -130,8 +130,7 @@ export const simpleApi = {
     request<MoneyPayload>("/money/profile", json("PUT", payload)),
   saveGoal: (payload: { year: number; target_wealth: string; label?: string }) =>
     request<MoneyPayload>("/money/goal", json("PUT", payload)),
-  deleteGoal: (year: number) =>
-    request<MoneyPayload>(`/money/goal/${year}`, { method: "DELETE" }),
+  deleteGoal: (year: number) => request<MoneyPayload>(`/money/goal/${year}`, { method: "DELETE" }),
 };
 
 export const simpleKeys = {
@@ -232,7 +231,14 @@ export type BudgetGoal = {
   eta: string | null;
   status: BudgetGoalStatus;
   suggestion: string;
-  categories: { id: string; name: string; amount: string }[];
+  categories: {
+    id: string;
+    name: string;
+    amount: string;
+    start: string | null;
+    end: string | null;
+    in_so_far: string;
+  }[];
 };
 
 export type GoalInput = {
@@ -288,7 +294,12 @@ export const budgetApi = {
   deleteCategory: (id: string) =>
     request<BudgetPayload>(`/budget/category/${id}`, { method: "DELETE" }),
   saveGoal: (payload: GoalInput) => request<BudgetPayload>("/budget/goal", json("PUT", payload)),
-  deleteGoal: (id: string) => request<BudgetPayload>(`/budget/goal/${id}`, { method: "DELETE" }),
+  deleteGoal: (id: string, withCategories = false) =>
+    request<BudgetPayload>(`/budget/goal/${id}?with_categories=${withCategories}`, {
+      method: "DELETE",
+    }),
+  addToGoal: (id: string, payload: { amount: string; month: string }) =>
+    request<BudgetPayload>(`/budget/goal/${id}/add`, json("POST", payload)),
   setPayday: (payload: { day?: number; month?: string; date?: string | null }) =>
     request<BudgetPayload>("/budget/payday", json("PUT", payload)),
   setCell: (payload: {

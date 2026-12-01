@@ -140,3 +140,56 @@ def test_goal_already_saved_counts_towards_wealth(db: Session) -> None:
     bs.save_goal(db, {"name": "Bike", "target": "30000", "start_balance": "4000"})
     after = Decimal(money_service.build_money(db)["wealth_now"])
     assert after - before == Decimal(4000)
+
+
+def test_pot_created_after_balance_check_still_counts(db: Session) -> None:
+    """The user's case: balance check in Nov, then a new Bike category with 2 000 in Nov."""
+    out = bs.save_category(db, {"name": "Buffer", "type": "savings", "amount": "1000"})
+    buffer = out["categories"][0]["id"]
+    bs.set_checkpoint(db, {"balances": {buffer: "10000"}})
+    out = bs.save_goal(db, {"name": "Bike", "target": "30000", "target_date": "2027-06"})
+    goal = _goal(out, "Bike")["id"]
+    out = bs.save_category(
+        db,
+        {
+            "name": "Bike",
+            "type": "savings",
+            "amount": "2000",
+            "goal_id": goal,
+            "start": "2026-12",
+            "end": "2026-12",
+        },
+    )
+    bike = _goal(out, "Bike")
+    assert Decimal(bike["saved"]) == Decimal(2000)
+    assert Decimal(bike["needed_per_month"]) == Decimal("4666.67")
+    assert bs.checkpoint_total(db) == ("2026-12", Decimal("12000.00"))
+
+
+def test_add_money_to_goal(db: Session) -> None:
+    out = bs.save_goal(db, {"name": "Bike", "target": "30000", "target_date": "2027-06"})
+    goal = _goal(out, "Bike")["id"]
+    out = bs.add_to_goal(db, goal, {"amount": "2000"})  # no category yet: one-month one
+    assert Decimal(_goal(out, "Bike")["saved"]) == Decimal(2000)
+    bs.save_category(
+        db,
+        {
+            "name": "Bike monthly",
+            "type": "savings",
+            "amount": "3000",
+            "goal_id": goal,
+            "start": "2027-01",
+        },
+    )
+    out = bs.add_to_goal(db, goal, {"amount": "500", "month": "2027-01"})
+    monthly = next(c for c in out["categories"] if c["name"] == "Bike monthly")
+    assert Decimal(monthly["values"]["2027-01"]) == Decimal(3500)
+    assert Decimal(monthly["values"]["2027-02"]) == Decimal(3000)
+
+
+def test_delete_goal_with_or_without_categories(db: Session) -> None:
+    out = bs.save_goal(db, {"name": "A", "target": "1000"})
+    a = _goal(out, "A")["id"]
+    bs.save_category(db, {"name": "A pot", "type": "savings", "amount": "100", "goal_id": a})
+    out = bs.delete_goal(db, a, with_categories=True)
+    assert not any(c["name"] == "A pot" for c in out["categories"])

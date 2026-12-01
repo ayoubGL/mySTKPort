@@ -159,8 +159,17 @@ def save_budget_goal(payload: dict[str, Any], db: Session = Depends(get_db)) -> 
 
 
 @router.delete("/budget/goal/{goal_id}")
-def delete_budget_goal(goal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return _budget(lambda: budget_service.delete_goal(db, goal_id))
+def delete_budget_goal(
+    goal_id: str, with_categories: bool = Query(default=False), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return _budget(lambda: budget_service.delete_goal(db, goal_id, with_categories))
+
+
+@router.post("/budget/goal/{goal_id}/add")
+def add_to_budget_goal(
+    goal_id: str, payload: dict[str, Any], db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return _budget(lambda: budget_service.add_to_goal(db, goal_id, payload))
 
 
 @router.put("/budget/payday")
