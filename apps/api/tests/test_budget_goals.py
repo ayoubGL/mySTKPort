@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -87,14 +88,12 @@ def test_payoff_note_only_near_the_end(db: Session, monkeypatch: pytest.MonkeyPa
 
     assert titles("2026-12") == []
     assert titles("2027-09") == []
-    assert titles("2027-10") == ["Klarna is paid off after Nov 2027"]
-    assert titles("2027-12") == ["Klarna is paid off"]
-    assert titles("2028-01") == []
+    assert titles("2027-10") == ["Next month is the last Klarna payment"]
+    assert titles("2027-11") == []
+    assert titles("2027-12") == []
 
 
 def test_budget_month_starts_on_payday() -> None:
-    from datetime import date
-
     data = {"payday": 26, "paydays": {"2026-12": "2026-12-27"}}
     assert bs.current_month(data, date(2026, 11, 25)) == "2026-10"
     assert bs.current_month(data, date(2026, 11, 26)) == "2026-11"

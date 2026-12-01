@@ -476,20 +476,15 @@ def _insights(
         if not paying:
             continue
         last = paying[-1]
-        # Only relevant around the payoff: the month before, the last payment and the
-        # month the money is free. Not for the whole year ahead.
-        if add_months(last, -1) <= now <= add_months(last, 1):
+        # A one-month heads-up before the last payment, then it disappears.
+        if now == add_months(last, -1):
             freed = s[last]
-            done = now > last
             out.append(
                 {
                     "tone": "good",
-                    "title": f"{category['name']} is paid off"
-                    if done
-                    else f"{category['name']} is paid off after {_label(last)}",
-                    "body": f"That frees about {freed:,.0f} kr a month"
-                    + ("" if done else f" from {_label(add_months(last, 1))}")
-                    + ". Decide where it goes: a savings goal or stocks.",
+                    "title": f"Next month is the last {category['name']} payment",
+                    "body": f"From {_label(add_months(last, 1))} you have about {freed:,.0f} kr "
+                    "a month free. Decide where it goes: a savings goal or stocks.",
                 }
             )
 

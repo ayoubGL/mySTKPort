@@ -84,10 +84,10 @@ function AmountEditor({
     <motion.div
       initial={{ opacity: 0, y: -4, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      className="absolute right-0 top-full z-30 mt-1.5 w-64 rounded-2xl border border-border bg-card p-3 shadow-float"
+      className="border-border bg-card shadow-float absolute top-full right-0 z-30 mt-1.5 w-64 rounded-2xl border p-3"
       onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
-      <div className="mb-2 text-[11px] text-muted">
+      <div className="text-muted mb-2 text-[11px]">
         {label} · {monthLabel(month, "long")}
       </div>
       <Input
@@ -145,9 +145,9 @@ function EditableAmount({
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "focus-ring rounded-lg px-1.5 py-0.5 tabular-nums transition-colors hover:bg-accent-soft hover:text-accent",
+          "focus-ring hover:bg-accent-soft hover:text-accent rounded-lg px-1.5 py-0.5 tabular-nums transition-colors",
           n === 0 || muted ? "text-muted-2" : "text-foreground",
-          overridden && "underline decoration-dotted decoration-muted-2 underline-offset-4",
+          overridden && "decoration-muted-2 underline decoration-dotted underline-offset-4",
           className,
         )}
         title={overridden ? "Changed for this month only" : "Click to change"}
@@ -189,12 +189,19 @@ export function Insights({ items }: { items: BudgetInsight[] }) {
         const style = insightStyle[item.tone];
         return (
           <Card key={item.title} className="flex gap-3 p-4">
-            <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-xl", style.cls)}>
+            <span
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-xl",
+                style.cls,
+              )}
+            >
               <style.icon className="size-4" />
             </span>
             <div className="min-w-0">
-              <div className="text-[13px] font-semibold leading-snug text-foreground">{item.title}</div>
-              <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{item.body}</p>
+              <div className="text-foreground text-[13px] leading-snug font-semibold">
+                {item.title}
+              </div>
+              <p className="text-muted mt-0.5 text-[12px] leading-relaxed">{item.body}</p>
             </div>
           </Card>
         );
@@ -235,14 +242,14 @@ function PaydayControl({ data, index }: { data: BudgetPayload; index: number }) 
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="focus-ring rounded-md px-1 text-[10.5px] text-muted-2 transition-colors hover:text-accent"
+        className="focus-ring text-muted-2 hover:text-accent rounded-md px-1 text-[10.5px] transition-colors"
         title="Your month starts when the salary arrives. Click to change."
       >
         {data.payday === 1 && !info.pay_overridden ? status : `${range} · ${status}`}
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={wrap} align="center">
-        <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-foreground">
-          <Banknote className="size-3.5 text-accent" />
+        <div className="text-foreground mb-2 flex items-center gap-2 text-[12px] font-semibold">
+          <Banknote className="text-accent size-3.5" />
           {monthLabel(info.month, "long")} salary arrives
         </div>
         <DayCalendar
@@ -251,8 +258,8 @@ function PaydayControl({ data, index }: { data: BudgetPayload; index: number }) 
           initialMonth={info.month}
           onChange={(iso) => pay.mutate({ month: info.month, date: iso === usual ? null : iso })}
         />
-        <div className="mt-3 space-y-2 border-t border-border pt-3">
-          <label className="flex items-center justify-between gap-3 text-[12px] text-foreground-soft">
+        <div className="border-border mt-3 space-y-2 border-t pt-3">
+          <label className="text-foreground-soft flex items-center justify-between gap-3 text-[12px]">
             Usually on the
             <Select
               value={data.payday}
@@ -270,15 +277,17 @@ function PaydayControl({ data, index }: { data: BudgetPayload; index: number }) 
             <button
               type="button"
               onClick={() => pay.mutate({ month: info.month, date: null })}
-              className="focus-ring text-[11.5px] font-medium text-accent hover:underline"
+              className="focus-ring text-accent text-[11.5px] font-medium hover:underline"
             >
               Reset to the usual {formatIsoDate(usual)}
             </button>
           ) : null}
-          <p className="max-w-[236px] text-[11px] leading-relaxed text-muted-2">
+          <p className="text-muted-2 max-w-[236px] text-[11px] leading-relaxed">
             The month starts at 00:00 on this day. Until then it stays a plan.
           </p>
-          {pay.isError ? <p className="text-[11px] text-danger">{errorMessage(pay.error)}</p> : null}
+          {pay.isError ? (
+            <p className="text-danger text-[11px]">{errorMessage(pay.error)}</p>
+          ) : null}
         </div>
       </Popover>
     </div>
@@ -300,9 +309,12 @@ export function MonthView({
 }) {
   const cell = useBudgetMutation(budgetApi.setCell);
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
+  const [peek, setPeek] = useState<string | null>(null);
   const idx = data.months.findIndex((m) => m.month === month);
   const info = data.months[idx];
   if (!info) return null;
+  const upcoming = !info.is_past && !info.is_current;
+  const hideUntilPayday = upcoming && peek !== month;
   const income = parseNumber(info.income);
   const allocated = parseNumber(info.allocated);
   const leftover = parseNumber(info.leftover);
@@ -310,7 +322,10 @@ export function MonthView({
   const groups = TYPE_ORDER.map((type) => ({
     type,
     rows: data.categories.filter(
-      (c) => c.type === type && (parseNumber(c.values[month]) > 0 || (!c.end || c.end >= month) && (!c.start || c.start <= month)),
+      (c) =>
+        c.type === type &&
+        (parseNumber(c.values[month]) > 0 ||
+          ((!c.end || c.end >= month) && (!c.start || c.start <= month))),
     ),
   })).filter((g) => g.rows.length > 0);
 
@@ -319,7 +334,7 @@ export function MonthView({
 
   return (
     <Card className="overflow-visible p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
+      <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4 sm:px-6">
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
@@ -331,7 +346,7 @@ export function MonthView({
             <ChevronLeft />
           </Button>
           <div className="min-w-[170px] text-center">
-            <div className="text-[16px] font-semibold tracking-[-0.02em] text-foreground">
+            <div className="text-foreground text-[16px] font-semibold tracking-[-0.02em]">
               {monthLabel(month, "long")}
             </div>
             <PaydayControl data={data} index={idx} />
@@ -351,138 +366,193 @@ export function MonthView({
         </Button>
       </div>
 
-      <div className="grid gap-px bg-border sm:grid-cols-3">
-        <div className="bg-card px-5 py-4 sm:px-6">
-          <div className="text-[11px] text-muted">Income</div>
-          <div className="mt-1 text-[20px] font-semibold tracking-[-0.03em]">
-            <EditableAmount
-              value={info.income}
-              month={month}
-              label="Income"
-              overridden={info.income_overridden}
-              onSave={save("income")}
-              className="-ml-1.5"
-            />
-          </div>
-        </div>
-        <div className="bg-card px-5 py-4 sm:px-6">
-          <div className="text-[11px] text-muted">Planned</div>
-          <div className="mt-1 text-[20px] font-semibold tabular-nums tracking-[-0.03em] text-foreground">
-            <Money value={allocated} decimals={0} />
-          </div>
-        </div>
-        <div className={cn("px-5 py-4 sm:px-6", leftover < 0 ? "bg-danger-soft" : "bg-card")}>
-          <div className="text-[11px] text-muted">Leftover</div>
-          <div
-            className={cn(
-              "mt-1 text-[20px] font-semibold tabular-nums tracking-[-0.03em]",
-              leftover < 0 ? "text-danger" : "text-healthy",
-            )}
-          >
-            <Money value={leftover} decimals={0} />
-          </div>
-        </div>
-      </div>
-
-      {!info.is_past && !info.is_current ? (
-        <div className="mx-5 mt-4 flex items-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12px] text-muted sm:mx-6">
-          <Banknote className="size-3.5 shrink-0 text-muted-2" />
-          This is the plan. Nothing here counts toward your pots or wealth until the salary
-          arrives on {formatIsoDate(info.starts_on, true)}.
-        </div>
-      ) : null}
-      {income > 0 ? (
-        <div className="px-5 pt-4 sm:px-6">
-          <div className="flex h-2.5 overflow-hidden rounded-full bg-border/60">
-            {TYPE_ORDER.map((type) => {
-              const v = parseNumber(info.by_type[type]);
-              if (v <= 0) return null;
-              return (
-                <div
-                  key={type}
-                  className="h-full transition-[width] duration-500"
-                  style={{ width: `${(v / Math.max(income, allocated)) * 100}%`, background: typeMeta[type].color }}
-                  title={`${typeMeta[type].label}: ${formatNOK(v, { decimals: 0 })}`}
+      {hideUntilPayday ? (
+        <UpcomingMonth data={data} info={info} onPeek={() => setPeek(month)} />
+      ) : (
+        <>
+          <div className="bg-border grid gap-px sm:grid-cols-3">
+            <div className="bg-card px-5 py-4 sm:px-6">
+              <div className="text-muted text-[11px]">Income</div>
+              <div className="mt-1 text-[20px] font-semibold tracking-[-0.03em]">
+                <EditableAmount
+                  value={info.income}
+                  month={month}
+                  label="Income"
+                  overridden={info.income_overridden}
+                  onSave={save("income")}
+                  className="-ml-1.5"
                 />
+              </div>
+            </div>
+            <div className="bg-card px-5 py-4 sm:px-6">
+              <div className="text-muted text-[11px]">Planned</div>
+              <div className="text-foreground mt-1 text-[20px] font-semibold tracking-[-0.03em] tabular-nums">
+                <Money value={allocated} decimals={0} />
+              </div>
+            </div>
+            <div className={cn("px-5 py-4 sm:px-6", leftover < 0 ? "bg-danger-soft" : "bg-card")}>
+              <div className="text-muted text-[11px]">Leftover</div>
+              <div
+                className={cn(
+                  "mt-1 text-[20px] font-semibold tracking-[-0.03em] tabular-nums",
+                  leftover < 0 ? "text-danger" : "text-healthy",
+                )}
+              >
+                <Money value={leftover} decimals={0} />
+              </div>
+            </div>
+          </div>
+
+          {!info.is_past && !info.is_current ? (
+            <div className="bg-surface text-muted mx-5 mt-4 flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] sm:mx-6">
+              <Banknote className="text-muted-2 size-3.5 shrink-0" />
+              This is the plan. Nothing here counts toward your pots or wealth until the salary
+              arrives on {formatIsoDate(info.starts_on, true)}.
+            </div>
+          ) : null}
+          {income > 0 ? (
+            <div className="px-5 pt-4 sm:px-6">
+              <div className="bg-border/60 flex h-2.5 overflow-hidden rounded-full">
+                {TYPE_ORDER.map((type) => {
+                  const v = parseNumber(info.by_type[type]);
+                  if (v <= 0) return null;
+                  return (
+                    <div
+                      key={type}
+                      className="h-full transition-[width] duration-500"
+                      style={{
+                        width: `${(v / Math.max(income, allocated)) * 100}%`,
+                        background: typeMeta[type].color,
+                      }}
+                      title={`${typeMeta[type].label}: ${formatNOK(v, { decimals: 0 })}`}
+                    />
+                  );
+                })}
+              </div>
+              <div className="text-muted mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px]">
+                {TYPE_ORDER.filter((t) => parseNumber(info.by_type[t]) > 0).map((t) => (
+                  <span key={t} className="inline-flex items-center gap-1.5">
+                    <span className={cn("size-2 rounded-full", typeMeta[t].dot)} />
+                    {typeMeta[t].label}{" "}
+                    {formatPercent(parseNumber(info.by_type[t]) / income, { decimals: 0 })}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="divide-border divide-y px-2 pt-3 pb-2 sm:px-3">
+            {groups.map((group) => {
+              const subtotal = group.rows.reduce((s, c) => s + parseNumber(c.values[month]), 0);
+              return (
+                <section key={group.type} className="py-2">
+                  <div className="flex items-center justify-between px-3 py-1.5">
+                    <span className="text-muted flex items-center gap-2 text-[11px] font-semibold tracking-[0.1em] uppercase">
+                      <span className={cn("size-2 rounded-full", typeMeta[group.type].dot)} />
+                      {typeMeta[group.type].label}
+                    </span>
+                    <span className="text-foreground-soft text-[12px] font-medium tabular-nums">
+                      <Money value={subtotal} decimals={0} />
+                    </span>
+                  </div>
+                  <ul>
+                    {group.rows.map((c) => (
+                      <li
+                        key={c.id}
+                        className="group hover:bg-surface flex items-center gap-2 rounded-xl px-3 py-1.5 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onEditCategory(c)}
+                          className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded text-left"
+                        >
+                          <span className="text-foreground truncate text-[13px]">{c.name}</span>
+                          {c.invest ? (
+                            <span className="bg-accent-soft text-accent rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-[0.08em] uppercase">
+                              Ideas
+                            </span>
+                          ) : null}
+                          {c.goal_id && goalById.get(c.goal_id) ? (
+                            <span className="bg-chart-1/10 text-foreground-soft inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+                              <Target className="size-2.5" />
+                              {goalById.get(c.goal_id)!.name}{" "}
+                              {formatPercent(goalById.get(c.goal_id)!.progress, { decimals: 0 })}
+                            </span>
+                          ) : null}
+                          {!c.goal_id && c.goal?.target ? (
+                            <span className="text-muted-2 text-[10.5px]">
+                              {formatPercent(c.goal.progress ?? 0, { decimals: 0 })} of goal
+                            </span>
+                          ) : null}
+                          {c.debt?.paid_off_after &&
+                          c.debt.paid_off_after >= month &&
+                          parseNumber(c.values[month]) > 0 ? (
+                            <span className="text-muted-2 text-[10.5px]">
+                              done after {monthLabel(c.debt.paid_off_after)}
+                            </span>
+                          ) : null}
+                          <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                        </button>
+                        <EditableAmount
+                          value={c.values[month] ?? "0"}
+                          month={month}
+                          label={c.name}
+                          overridden={c.overridden.includes(month)}
+                          onSave={save(c.id)}
+                          className="text-[13px]"
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               );
             })}
           </div>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px] text-muted">
-            {TYPE_ORDER.filter((t) => parseNumber(info.by_type[t]) > 0).map((t) => (
-              <span key={t} className="inline-flex items-center gap-1.5">
-                <span className={cn("size-2 rounded-full", typeMeta[t].dot)} />
-                {typeMeta[t].label} {formatPercent(parseNumber(info.by_type[t]) / income, { decimals: 0 })}
-              </span>
-            ))}
-          </div>
-        </div>
+        </>
+      )}
+      {cell.isError ? (
+        <p className="text-danger px-6 pb-4 text-[12px]">{errorMessage(cell.error)}</p>
       ) : null}
-
-      <div className="divide-y divide-border px-2 pb-2 pt-3 sm:px-3">
-        {groups.map((group) => {
-          const subtotal = group.rows.reduce((s, c) => s + parseNumber(c.values[month]), 0);
-          return (
-            <section key={group.type} className="py-2">
-              <div className="flex items-center justify-between px-3 py-1.5">
-                <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-                  <span className={cn("size-2 rounded-full", typeMeta[group.type].dot)} />
-                  {typeMeta[group.type].label}
-                </span>
-                <span className="text-[12px] font-medium tabular-nums text-foreground-soft">
-                  <Money value={subtotal} decimals={0} />
-                </span>
-              </div>
-              <ul>
-                {group.rows.map((c) => (
-                  <li
-                    key={c.id}
-                    className="group flex items-center gap-2 rounded-xl px-3 py-1.5 transition-colors hover:bg-surface"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onEditCategory(c)}
-                      className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded text-left"
-                    >
-                      <span className="truncate text-[13px] text-foreground">{c.name}</span>
-                      {c.invest ? (
-                        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-accent">
-                          Ideas
-                        </span>
-                      ) : null}
-                      {c.goal_id && goalById.get(c.goal_id) ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-chart-1/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground-soft">
-                          <Target className="size-2.5" />
-                          {goalById.get(c.goal_id)!.name}{" "}
-                          {formatPercent(goalById.get(c.goal_id)!.progress, { decimals: 0 })}
-                        </span>
-                      ) : null}
-                      {!c.goal_id && c.goal?.target ? (
-                        <span className="text-[10.5px] text-muted-2">
-                          {formatPercent(c.goal.progress ?? 0, { decimals: 0 })} of goal
-                        </span>
-                      ) : null}
-                      {c.debt?.paid_off_after && c.debt.paid_off_after >= month && parseNumber(c.values[month]) > 0 ? (
-                        <span className="text-[10.5px] text-muted-2">done after {monthLabel(c.debt.paid_off_after)}</span>
-                      ) : null}
-                      <Pencil className="size-3 shrink-0 text-muted-2 opacity-0 transition-opacity group-hover:opacity-100" />
-                    </button>
-                    <EditableAmount
-                      value={c.values[month] ?? "0"}
-                      month={month}
-                      label={c.name}
-                      overridden={c.overridden.includes(month)}
-                      onSave={save(c.id)}
-                      className="text-[13px]"
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
-      {cell.isError ? <p className="px-6 pb-4 text-[12px] text-danger">{errorMessage(cell.error)}</p> : null}
     </Card>
+  );
+}
+
+/** A month whose salary hasn't arrived yet: empty until 00:00 on payday. */
+function UpcomingMonth({
+  data,
+  info,
+  onPeek,
+}: {
+  data: BudgetPayload;
+  info: BudgetPayload["months"][number];
+  onPeek: () => void;
+}) {
+  const count = data.categories.filter((c) => parseNumber(c.values[info.month]) > 0).length;
+  const [y, m, d] = info.starts_on.split("-").map(Number) as [number, number, number];
+  const [ty, tm, td] = data.today.split("-").map(Number) as [number, number, number];
+  const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86_400_000);
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+      <span className="bg-accent-soft text-accent flex size-11 items-center justify-center rounded-2xl">
+        <Banknote className="size-5" />
+      </span>
+      <div>
+        <div className="text-foreground text-[16px] font-semibold tracking-[-0.02em]">
+          Starts {formatIsoDate(info.starts_on, true)} at 00:00
+        </div>
+        <div className="text-muted-2 mt-0.5 text-[12px]">
+          {days > 0 ? `in ${days} day${days === 1 ? "" : "s"}` : "today"}
+        </div>
+      </div>
+      <p className="text-muted max-w-sm text-[12.5px] leading-relaxed">
+        When your salary arrives,{" "}
+        <Money value={info.income} decimals={0} className="text-foreground font-medium" /> is split
+        into your {count} categories automatically. Until then nothing here counts.
+      </p>
+      <Button size="sm" variant="ghost" onClick={onPeek}>
+        Peek at the plan
+      </Button>
+    </div>
   );
 }
 
@@ -490,16 +560,20 @@ export function MonthView({
 
 export function YearGrid({ data }: { data: BudgetPayload }) {
   const cell = useBudgetMutation(budgetApi.setCell);
-  const years = useMemo(() => Array.from(new Set(data.months.map((m) => m.month.slice(0, 4)))), [data.months]);
+  const years = useMemo(
+    () => Array.from(new Set(data.months.map((m) => m.month.slice(0, 4)))),
+    [data.months],
+  );
   const [year, setYear] = useState(data.current_month.slice(0, 4));
   const months = data.months.filter((m) => m.month.startsWith(year));
-  const rows = TYPE_ORDER.flatMap((type) => data.categories.filter((c) => c.type === type))
-    .filter((c) => months.some((m) => parseNumber(c.values[m.month]) > 0));
+  const rows = TYPE_ORDER.flatMap((type) => data.categories.filter((c) => c.type === type)).filter(
+    (c) => months.some((m) => parseNumber(c.values[m.month]) > 0),
+  );
 
   return (
     <Card className="overflow-hidden p-0">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5 sm:px-6">
-        <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">Year plan</h2>
+      <div className="border-border flex items-center justify-between gap-3 border-b px-5 py-3.5 sm:px-6">
+        <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">Year plan</h2>
         <div className="flex items-center gap-1">
           {years.map((y) => (
             <button
@@ -519,12 +593,17 @@ export function YearGrid({ data }: { data: BudgetPayload }) {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[760px] border-collapse text-[12px]">
           <thead>
-            <tr className="text-[10.5px] uppercase tracking-[0.06em] text-muted-2">
-              <th className="sticky left-0 z-10 bg-card px-4 py-2 text-left font-medium">Category</th>
+            <tr className="text-muted-2 text-[10.5px] tracking-[0.06em] uppercase">
+              <th className="bg-card sticky left-0 z-10 px-4 py-2 text-left font-medium">
+                Category
+              </th>
               {months.map((m) => (
                 <th
                   key={m.month}
-                  className={cn("px-1.5 py-2 text-right font-medium", m.is_current && "bg-accent-soft text-accent")}
+                  className={cn(
+                    "px-1.5 py-2 text-right font-medium",
+                    m.is_current && "bg-accent-soft text-accent",
+                  )}
                 >
                   {monthLabel(m.month).split(" ")[0]}
                 </th>
@@ -533,50 +612,70 @@ export function YearGrid({ data }: { data: BudgetPayload }) {
           </thead>
           <tbody>
             {rows.map((c) => (
-              <tr key={c.id} className="border-t border-border/70">
-                <td className="sticky left-0 z-10 max-w-[170px] truncate bg-card px-4 py-1">
+              <tr key={c.id} className="border-border/70 border-t">
+                <td className="bg-card sticky left-0 z-10 max-w-[170px] truncate px-4 py-1">
                   <span className="inline-flex items-center gap-2">
                     <span className={cn("size-1.5 shrink-0 rounded-full", typeMeta[c.type].dot)} />
-                    <span className="truncate text-foreground-soft">{c.name}</span>
+                    <span className="text-foreground-soft truncate">{c.name}</span>
                   </span>
                 </td>
                 {months.map((m) => (
-                  <td key={m.month} className={cn("px-0.5 py-0.5 text-right", m.is_current && "bg-accent-soft/50", m.is_past && "opacity-70")}>
+                  <td
+                    key={m.month}
+                    className={cn(
+                      "px-0.5 py-0.5 text-right",
+                      m.is_current && "bg-accent-soft/50",
+                      m.is_past && "opacity-70",
+                    )}
+                  >
                     <EditableAmount
                       value={c.values[m.month] ?? "0"}
                       month={m.month}
                       label={c.name}
                       overridden={c.overridden.includes(m.month)}
-                      onSave={(amount, scope) => cell.mutate({ category_id: c.id, month: m.month, amount, scope })}
+                      onSave={(amount, scope) =>
+                        cell.mutate({ category_id: c.id, month: m.month, amount, scope })
+                      }
                     />
                   </td>
                 ))}
               </tr>
             ))}
-            <tr className="border-t-2 border-border font-medium">
-              <td className="sticky left-0 z-10 bg-card px-4 py-2 text-foreground">Planned</td>
+            <tr className="border-border border-t-2 font-medium">
+              <td className="bg-card text-foreground sticky left-0 z-10 px-4 py-2">Planned</td>
               {months.map((m) => (
-                <td key={m.month} className={cn("px-2 py-2 text-right tabular-nums", m.is_current && "bg-accent-soft/50")}>
+                <td
+                  key={m.month}
+                  className={cn(
+                    "px-2 py-2 text-right tabular-nums",
+                    m.is_current && "bg-accent-soft/50",
+                  )}
+                >
                   <Money value={m.allocated} decimals={0} />
                 </td>
               ))}
             </tr>
-            <tr className="border-t border-border/70">
-              <td className="sticky left-0 z-10 bg-card px-4 py-1 text-foreground">Income</td>
+            <tr className="border-border/70 border-t">
+              <td className="bg-card text-foreground sticky left-0 z-10 px-4 py-1">Income</td>
               {months.map((m) => (
-                <td key={m.month} className={cn("px-0.5 py-0.5 text-right", m.is_current && "bg-accent-soft/50")}>
+                <td
+                  key={m.month}
+                  className={cn("px-0.5 py-0.5 text-right", m.is_current && "bg-accent-soft/50")}
+                >
                   <EditableAmount
                     value={m.income}
                     month={m.month}
                     label="Income"
                     overridden={m.income_overridden}
-                    onSave={(amount, scope) => cell.mutate({ category_id: "income", month: m.month, amount, scope })}
+                    onSave={(amount, scope) =>
+                      cell.mutate({ category_id: "income", month: m.month, amount, scope })
+                    }
                   />
                 </td>
               ))}
             </tr>
-            <tr className="border-t border-border/70 font-semibold">
-              <td className="sticky left-0 z-10 bg-card px-4 py-2 text-foreground">Leftover</td>
+            <tr className="border-border/70 border-t font-semibold">
+              <td className="bg-card text-foreground sticky left-0 z-10 px-4 py-2">Leftover</td>
               {months.map((m) => {
                 const v = parseNumber(m.leftover);
                 return (
@@ -596,7 +695,7 @@ export function YearGrid({ data }: { data: BudgetPayload }) {
           </tbody>
         </table>
       </div>
-      <p className="border-t border-border px-5 py-2.5 text-[11px] text-muted-2 sm:px-6">
+      <p className="border-border text-muted-2 border-t px-5 py-2.5 text-[11px] sm:px-6">
         Click any amount to change it for one month or from that month on. Dotted amounts differ
         from the usual.
       </p>
@@ -622,28 +721,37 @@ function BalanceDialog({
 
   useEffect(() => {
     if (!open) return;
-    setValues(Object.fromEntries(pots.map((p) => [p.id, String(parseNumber(p.goal?.saved) || "")])));
+    setValues(
+      Object.fromEntries(pots.map((p) => [p.id, String(parseNumber(p.goal?.saved) || "")])),
+    );
     setOther(String(parseNumber(data.checkpoint?.other) || ""));
     save.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const expected = pots.reduce((sum, p) => sum + parseNumber(p.goal?.saved), 0) + parseNumber(data.checkpoint?.other);
+  const expected =
+    pots.reduce((sum, p) => sum + parseNumber(p.goal?.saved), 0) +
+    parseNumber(data.checkpoint?.other);
   const actual = pots.reduce((sum, p) => sum + parseNumber(values[p.id]), 0) + parseNumber(other);
   const diff = actual - expected;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md p-6">
-        <DialogTitle className="text-[17px] font-semibold tracking-[-0.02em]">What do you really have?</DialogTitle>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
-          Check your bank and type what&apos;s in each pot today. Past months stay as they were; from
-          now on everything counts from these amounts.
+        <DialogTitle className="text-[17px] font-semibold tracking-[-0.02em]">
+          What do you really have?
+        </DialogTitle>
+        <p className="text-muted mt-1 text-[12.5px] leading-relaxed">
+          Check your bank and type what&apos;s in each pot today. Past months stay as they were;
+          from now on everything counts from these amounts.
         </p>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate({ balances: values, other: other || "0" }, { onSuccess: () => onOpenChange(false) });
+            save.mutate(
+              { balances: values, other: other || "0" },
+              { onSuccess: () => onOpenChange(false) },
+            );
           }}
           className="mt-4 space-y-3"
         >
@@ -675,12 +783,12 @@ function BalanceDialog({
               onChange={(e) => setOther(e.target.value)}
             />
           </div>
-          <div className="mt-2 space-y-1 rounded-2xl bg-surface px-4 py-3 text-[12.5px]">
-            <div className="flex justify-between text-muted">
+          <div className="bg-surface mt-2 space-y-1 rounded-2xl px-4 py-3 text-[12.5px]">
+            <div className="text-muted flex justify-between">
               <span>The plan says</span>
               <span className="tabular-nums">{formatNOK(expected, { decimals: 0 })}</span>
             </div>
-            <div className="flex justify-between font-semibold text-foreground">
+            <div className="text-foreground flex justify-between font-semibold">
               <span>You really have</span>
               <span className="tabular-nums">{formatNOK(actual, { decimals: 0 })}</span>
             </div>
@@ -691,7 +799,9 @@ function BalanceDialog({
               </div>
             ) : null}
           </div>
-          {save.isError ? <p className="text-[12px] text-danger">{errorMessage(save.error)}</p> : null}
+          {save.isError ? (
+            <p className="text-danger text-[12px]">{errorMessage(save.error)}</p>
+          ) : null}
           <div className="flex justify-end pt-1">
             <Button type="submit" disabled={save.isPending}>
               {save.isPending ? <Loader2 className="animate-spin" /> : <Check />} Save balances
@@ -703,35 +813,49 @@ function BalanceDialog({
   );
 }
 
-export function SavingsGoals({ data, onEdit }: { data: BudgetPayload; onEdit: (c: BudgetCategory) => void }) {
+export function SavingsGoals({
+  data,
+  onEdit,
+}: {
+  data: BudgetPayload;
+  onEdit: (c: BudgetCategory) => void;
+}) {
   const [balanceOpen, setBalanceOpen] = useState(false);
   const allPots = data.categories.filter((c) => c.type === "savings" && !c.invest);
   const goals = allPots.filter((c) => !c.goal_id);
   if (!allPots.length) return null;
-  const total = allPots.reduce((sum, c) => sum + parseNumber(c.goal?.saved), 0) + parseNumber(data.checkpoint?.other);
+  const total =
+    allPots.reduce((sum, c) => sum + parseNumber(c.goal?.saved), 0) +
+    parseNumber(data.checkpoint?.other);
   const checked = data.checkpoint
-    ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(data.checkpoint.date))
+    ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(
+        new Date(data.checkpoint.date),
+      )
     : null;
   return (
     <Card className="p-5 sm:p-6">
       <div className="mb-1 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-accent" />
-          <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">Savings pots</h2>
+          <Sparkles className="text-accent size-4" />
+          <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">
+            Savings pots
+          </h2>
         </div>
         <Button size="sm" variant="soft" onClick={() => setBalanceOpen(true)}>
           <Check /> Update balances
         </Button>
       </div>
-      <div className="mb-4 text-[12px] text-muted">
-        <span className="font-semibold tabular-nums text-foreground">
+      <div className="text-muted mb-4 text-[12px]">
+        <span className="text-foreground font-semibold tabular-nums">
           <Money value={total} decimals={0} />
         </span>{" "}
         in total ·{" "}
-        {checked ? `checked ${checked}, plus what you've saved since` : "estimated from the plan, not checked yet"}
+        {checked
+          ? `checked ${checked}, plus what you've saved since`
+          : "estimated from the plan, not checked yet"}
       </div>
       {goals.length < allPots.length ? (
-        <p className="-mt-2 mb-4 text-[11px] text-muted-2">
+        <p className="text-muted-2 -mt-2 mb-4 text-[11px]">
           Pots that feed a goal are shown under Savings goals.
         </p>
       ) : null}
@@ -741,10 +865,14 @@ export function SavingsGoals({ data, onEdit }: { data: BudgetPayload; onEdit: (c
           const pct = g?.progress ? parseNumber(g.progress) : null;
           return (
             <li key={c.id}>
-              <button type="button" onClick={() => onEdit(c)} className="focus-ring group block w-full rounded-xl text-left">
+              <button
+                type="button"
+                onClick={() => onEdit(c)}
+                className="focus-ring group block w-full rounded-xl text-left"
+              >
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="truncate text-[13px] font-medium text-foreground">{c.name}</span>
-                  <span className="text-[12px] tabular-nums text-foreground-soft">
+                  <span className="text-foreground truncate text-[13px] font-medium">{c.name}</span>
+                  <span className="text-foreground-soft text-[12px] tabular-nums">
                     <Money value={g?.saved ?? 0} decimals={0} />
                     {g?.target ? (
                       <span className="text-muted-2">
@@ -754,27 +882,31 @@ export function SavingsGoals({ data, onEdit }: { data: BudgetPayload; onEdit: (c
                     ) : null}
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-border/70">
+                <div className="bg-border/70 mt-1.5 h-1.5 overflow-hidden rounded-full">
                   <div
-                    className="h-full rounded-full bg-chart-1 transition-[width] duration-700"
+                    className="bg-chart-1 h-full rounded-full transition-[width] duration-700"
                     style={{
                       width: `${pct === null ? (parseNumber(g?.saved) > 0 ? 100 : 0) : Math.max(2, pct * 100)}%`,
                       opacity: pct === null ? 0.25 : 1,
                     }}
                   />
                 </div>
-                <div className="mt-1 text-[11px] text-muted-2">
-                  {g?.target
-                    ? g.eta
-                      ? g.eta <= data.current_month
-                        ? "Reached 🎉"
-                        : `Reached in ${monthLabel(g.eta, "long")}${g.target_date ? (g.on_track ? " · on track" : ` · needs ${formatNOK(g.needed_per_month ?? 0, { decimals: 0 })}/mo`) : ""}`
-                      : "Not reached with the current plan"
-                    : (
-                      <span className="group-hover:text-accent">
-                        +{formatNOK(c.amount, { decimals: 0 })} / month · tap to set a target
-                      </span>
-                    )}
+                <div className="text-muted-2 mt-1 text-[11px]">
+                  {g?.target ? (
+                    g.eta ? (
+                      g.eta <= data.current_month ? (
+                        "Reached 🎉"
+                      ) : (
+                        `Reached in ${monthLabel(g.eta, "long")}${g.target_date ? (g.on_track ? " · on track" : ` · needs ${formatNOK(g.needed_per_month ?? 0, { decimals: 0 })}/mo`) : ""}`
+                      )
+                    ) : (
+                      "Not reached with the current plan"
+                    )
+                  ) : (
+                    <span className="group-hover:text-accent">
+                      +{formatNOK(c.amount, { decimals: 0 })} / month · tap to set a target
+                    </span>
+                  )}
                 </div>
               </button>
             </li>
@@ -782,7 +914,7 @@ export function SavingsGoals({ data, onEdit }: { data: BudgetPayload; onEdit: (c
         })}
       </ul>
       {data.checkpoint && parseNumber(data.checkpoint.other) > 0 ? (
-        <div className="mt-4 flex justify-between border-t border-border pt-3 text-[12px] text-muted">
+        <div className="border-border text-muted mt-4 flex justify-between border-t pt-3 text-[12px]">
           <span>Other savings</span>
           <Money value={data.checkpoint.other} decimals={0} />
         </div>
@@ -846,7 +978,9 @@ export function CategoryDialog({
     save.mutate({ ...form, goal_id: linked }, { onSuccess: () => onOpenChange(false) });
   };
   const linkedGoal =
-    form.type === "savings" && !form.invest && form.goal_id ? goals.find((g) => g.id === form.goal_id) : undefined;
+    form.type === "savings" && !form.invest && form.goal_id
+      ? goals.find((g) => g.id === form.goal_id)
+      : undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -857,7 +991,12 @@ export function CategoryDialog({
         <form onSubmit={submit} className="mt-4 space-y-4">
           <div>
             <Label htmlFor="c-name">Name</Label>
-            <Input id="c-name" value={form.name} onChange={(e) => set("name", e.target.value)} required />
+            <Input
+              id="c-name"
+              value={form.name}
+              onChange={(e) => set("name", e.target.value)}
+              required
+            />
           </div>
           <div>
             <Label>Type</Label>
@@ -869,7 +1008,9 @@ export function CategoryDialog({
                   onClick={() => set("type", t)}
                   className={cn(
                     "focus-ring inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
-                    form.type === t ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-border-strong",
+                    form.type === t
+                      ? "border-accent bg-accent-soft text-accent"
+                      : "border-border text-muted hover:border-border-strong",
                   )}
                 >
                   <span className={cn("size-2 rounded-full", typeMeta[t].dot)} />
@@ -881,24 +1022,45 @@ export function CategoryDialog({
           <div className="grid grid-cols-3 gap-3">
             <div>
               <Label htmlFor="c-amount">Per month</Label>
-              <Input id="c-amount" inputMode="decimal" value={form.amount} onChange={(e) => set("amount", e.target.value)} placeholder="0" />
+              <Input
+                id="c-amount"
+                inputMode="decimal"
+                value={form.amount}
+                onChange={(e) => set("amount", e.target.value)}
+                placeholder="0"
+              />
             </div>
             <div>
               <Label htmlFor="c-start">From</Label>
-              <MonthPicker id="c-start" value={form.start} onChange={(v) => set("start", v)} placeholder="Now" clearable={false} />
+              <MonthPicker
+                id="c-start"
+                value={form.start}
+                onChange={(v) => set("start", v)}
+                placeholder="Now"
+                clearable={false}
+              />
             </div>
             <div>
               <Label htmlFor="c-end">Until</Label>
-              <MonthPicker id="c-end" value={form.end} onChange={(v) => set("end", v)} placeholder="No end" min={form.start ?? undefined} align="end" />
+              <MonthPicker
+                id="c-end"
+                value={form.end}
+                onChange={(v) => set("end", v)}
+                placeholder="No end"
+                min={form.start ?? undefined}
+                align="end"
+              />
             </div>
           </div>
 
           {form.type === "savings" ? (
-            <div className="space-y-3 rounded-2xl bg-surface p-3.5">
-              <label className="flex items-center justify-between gap-3 text-[12.5px] text-foreground-soft">
+            <div className="bg-surface space-y-3 rounded-2xl p-3.5">
+              <label className="text-foreground-soft flex items-center justify-between gap-3 text-[12.5px]">
                 <span>
                   This is my stock investing
-                  <span className="block text-[11px] text-muted-2">Used as the monthly amount on Ideas</span>
+                  <span className="text-muted-2 block text-[11px]">
+                    Used as the monthly amount on Ideas
+                  </span>
                 </span>
                 <Switch checked={!!form.invest} onCheckedChange={(v) => set("invest", v)} />
               </label>
@@ -938,15 +1100,33 @@ export function CategoryDialog({
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <Label htmlFor="c-target">Target</Label>
-                    <Input id="c-target" inputMode="decimal" value={form.target ?? ""} onChange={(e) => set("target", e.target.value)} placeholder="e.g. 30 000" />
+                    <Input
+                      id="c-target"
+                      inputMode="decimal"
+                      value={form.target ?? ""}
+                      onChange={(e) => set("target", e.target.value)}
+                      placeholder="e.g. 30 000"
+                    />
                   </div>
                   <div>
                     <Label htmlFor="c-tdate">By</Label>
-                    <MonthPicker id="c-tdate" value={form.target_date} onChange={(v) => set("target_date", v)} placeholder="Any time" min={currentMonth} />
+                    <MonthPicker
+                      id="c-tdate"
+                      value={form.target_date}
+                      onChange={(v) => set("target_date", v)}
+                      placeholder="Any time"
+                      min={currentMonth}
+                    />
                   </div>
                   <div>
                     <Label htmlFor="c-bal">Had before</Label>
-                    <Input id="c-bal" inputMode="decimal" value={form.start_balance ?? ""} onChange={(e) => set("start_balance", e.target.value)} placeholder="0" />
+                    <Input
+                      id="c-bal"
+                      inputMode="decimal"
+                      value={form.start_balance ?? ""}
+                      onChange={(e) => set("start_balance", e.target.value)}
+                      placeholder="0"
+                    />
                   </div>
                 </div>
               ) : null}
@@ -954,14 +1134,24 @@ export function CategoryDialog({
           ) : null}
 
           {form.type === "debt" ? (
-            <div className="rounded-2xl bg-surface p-3.5">
+            <div className="bg-surface rounded-2xl p-3.5">
               <Label htmlFor="c-debt">Still owed today (optional)</Label>
-              <Input id="c-debt" inputMode="decimal" value={form.debt_balance ?? ""} onChange={(e) => set("debt_balance", e.target.value)} placeholder="e.g. 12 000" />
-              <p className="mt-1.5 text-[11px] text-muted-2">Payments stop automatically once it&apos;s paid off.</p>
+              <Input
+                id="c-debt"
+                inputMode="decimal"
+                value={form.debt_balance ?? ""}
+                onChange={(e) => set("debt_balance", e.target.value)}
+                placeholder="e.g. 12 000"
+              />
+              <p className="text-muted-2 mt-1.5 text-[11px]">
+                Payments stop automatically once it&apos;s paid off.
+              </p>
             </div>
           ) : null}
 
-          {save.isError ? <p className="text-[12px] text-danger">{errorMessage(save.error)}</p> : null}
+          {save.isError ? (
+            <p className="text-danger text-[12px]">{errorMessage(save.error)}</p>
+          ) : null}
           <div className="flex items-center justify-between gap-2 pt-1">
             {category ? (
               <Button
@@ -1014,30 +1204,41 @@ function GoalHint({
   const suggested = Math.max(0, Math.ceil((needed - others) / 50) * 50);
   const monthly = parseNumber(amount) + others;
   const months = toSave > 0 && monthly > 0 ? Math.ceil(toSave / monthly) : null;
-  const eta = toSave <= 0 ? goal.first_open_month : months ? addMonths(goal.first_open_month, months - 1) : null;
+  const eta =
+    toSave <= 0
+      ? goal.first_open_month
+      : months
+        ? addMonths(goal.first_open_month, months - 1)
+        : null;
   const late = eta && goal.target_date ? eta > goal.target_date : false;
 
   if (goal.status === "reached") {
     return (
-      <p className="rounded-xl bg-healthy-soft px-3 py-2 text-[12px] text-healthy">
+      <p className="bg-healthy-soft text-healthy rounded-xl px-3 py-2 text-[12px]">
         {goal.name} is already full. This category won&apos;t add more to it.
       </p>
     );
   }
   return (
-    <div className="space-y-2 rounded-xl border border-border bg-card px-3 py-2.5 text-[12px]">
-      <div className="flex items-baseline justify-between gap-2 text-muted">
+    <div className="border-border bg-card space-y-2 rounded-xl border px-3 py-2.5 text-[12px]">
+      <div className="text-muted flex items-baseline justify-between gap-2">
         <span>
-          {goal.name}: <Money value={goal.remaining} decimals={0} className="font-medium text-foreground" /> to go
+          {goal.name}:{" "}
+          <Money value={goal.remaining} decimals={0} className="text-foreground font-medium" /> to
+          go
           {goal.target_date ? ` by ${monthLabel(goal.target_date, "long")}` : ""}
         </span>
       </div>
       {goal.target_date && suggested > 0 ? (
         <div className="flex items-center justify-between gap-2">
           <span className="text-foreground-soft">
-            Suggested: <span className="font-semibold tabular-nums text-foreground">{formatNOK(suggested, { decimals: 0 })}</span> / month
+            Suggested:{" "}
+            <span className="text-foreground font-semibold tabular-nums">
+              {formatNOK(suggested, { decimals: 0 })}
+            </span>{" "}
+            / month
             {others > 0 ? (
-              <span className="block text-[11px] text-muted-2">
+              <span className="text-muted-2 block text-[11px]">
                 other categories already add {formatNOK(others, { decimals: 0 })}
               </span>
             ) : null}
@@ -1093,7 +1294,8 @@ export function GoalDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, goal]);
 
-  const set = <K extends keyof GoalInput>(key: K, value: GoalInput[K]) => setForm((prev) => ({ ...prev, [key]: value }));
+  const set = <K extends keyof GoalInput>(key: K, value: GoalInput[K]) =>
+    setForm((prev) => ({ ...prev, [key]: value }));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1101,8 +1303,9 @@ export function GoalDialog({
         <DialogTitle className="text-[17px] font-semibold tracking-[-0.02em]">
           {goal ? `Edit ${goal.name}` : "New savings goal"}
         </DialogTitle>
-        <p className="mt-1 text-[12.5px] text-muted">
-          Something you&apos;re saving for: a house, a bike, a buffer. Link savings categories to it to fill it.
+        <p className="text-muted mt-1 text-[12.5px]">
+          Something you&apos;re saving for: a house, a bike, a buffer. Link savings categories to it
+          to fill it.
         </p>
         <form
           onSubmit={(e) => {
@@ -1113,23 +1316,50 @@ export function GoalDialog({
         >
           <div>
             <Label htmlFor="g-name">Name</Label>
-            <Input id="g-name" value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Bike, House, Life…" required />
+            <Input
+              id="g-name"
+              value={form.name}
+              onChange={(e) => set("name", e.target.value)}
+              placeholder="Bike, House, Life…"
+              required
+            />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
               <Label htmlFor="g-target">Target</Label>
-              <Input id="g-target" inputMode="decimal" value={form.target} onChange={(e) => set("target", e.target.value)} placeholder="30 000" required />
+              <Input
+                id="g-target"
+                inputMode="decimal"
+                value={form.target}
+                onChange={(e) => set("target", e.target.value)}
+                placeholder="30 000"
+                required
+              />
             </div>
             <div>
               <Label htmlFor="g-date">By</Label>
-              <MonthPicker id="g-date" value={form.target_date} onChange={(v) => set("target_date", v)} placeholder="Any time" min={minMonth} />
+              <MonthPicker
+                id="g-date"
+                value={form.target_date}
+                onChange={(v) => set("target_date", v)}
+                placeholder="Any time"
+                min={minMonth}
+              />
             </div>
             <div>
               <Label htmlFor="g-bal">Already saved</Label>
-              <Input id="g-bal" inputMode="decimal" value={form.start_balance ?? ""} onChange={(e) => set("start_balance", e.target.value)} placeholder="0" />
+              <Input
+                id="g-bal"
+                inputMode="decimal"
+                value={form.start_balance ?? ""}
+                onChange={(e) => set("start_balance", e.target.value)}
+                placeholder="0"
+              />
             </div>
           </div>
-          {save.isError ? <p className="text-[12px] text-danger">{errorMessage(save.error)}</p> : null}
+          {save.isError ? (
+            <p className="text-danger text-[12px]">{errorMessage(save.error)}</p>
+          ) : null}
           <div className="flex items-center justify-between gap-2 pt-1">
             {goal ? (
               <Button
@@ -1170,15 +1400,20 @@ export function GoalsCard({
   onAddCategory: (preset: Partial<CategoryInput>) => void;
   onEditCategory: (c: BudgetCategory) => void;
 }) {
-  const [dialog, setDialog] = useState<{ open: boolean; goal: BudgetGoal | null }>({ open: false, goal: null });
+  const [dialog, setDialog] = useState<{ open: boolean; goal: BudgetGoal | null }>({
+    open: false,
+    goal: null,
+  });
   const byId = new Map(data.categories.map((c) => [c.id, c]));
 
   return (
     <Card className="p-5 sm:p-6">
       <div className="mb-4 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Target className="size-4 text-accent" />
-          <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">Savings goals</h2>
+          <Target className="text-accent size-4" />
+          <h2 className="text-foreground text-[15px] font-semibold tracking-[-0.02em]">
+            Savings goals
+          </h2>
         </div>
         <Button size="sm" variant="soft" onClick={() => setDialog({ open: true, goal: null })}>
           <Plus /> New goal
@@ -1186,9 +1421,10 @@ export function GoalsCard({
       </div>
 
       {data.goals.length === 0 ? (
-        <p className="text-[12.5px] leading-relaxed text-muted">
-          Add what you&apos;re saving for, e.g. <span className="text-foreground-soft">Bike: 30 000 kr by June 2027</span>.
-          Then link a savings category to it and you&apos;ll see how much to put aside each month.
+        <p className="text-muted text-[12.5px] leading-relaxed">
+          Add what you&apos;re saving for, e.g.{" "}
+          <span className="text-foreground-soft">Bike: 30 000 kr by June 2027</span>. Then link a
+          savings category to it and you&apos;ll see how much to put aside each month.
         </p>
       ) : (
         <ul className="grid gap-5 md:grid-cols-2">
@@ -1196,52 +1432,60 @@ export function GoalsCard({
             const pct = parseNumber(g.progress);
             const status = goalStatusMeta[g.status];
             const short = parseNumber(g.shortfall_per_month);
-            const presetAmount = g.status === "not_started" ? parseNumber(g.needed_per_month) : short;
+            const presetAmount =
+              g.status === "not_started" ? parseNumber(g.needed_per_month) : short;
             return (
-              <li key={g.id} className="rounded-2xl border border-border p-4">
+              <li key={g.id} className="border-border rounded-2xl border p-4">
                 <div className="flex items-start justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => setDialog({ open: true, goal: g })}
                     className="focus-ring group min-w-0 rounded text-left"
                   >
-                    <div className="flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+                    <div className="text-foreground flex items-center gap-1.5 text-[14px] font-semibold">
                       <span className="truncate">{g.name}</span>
-                      <Pencil className="size-3 shrink-0 text-muted-2 opacity-0 transition-opacity group-hover:opacity-100" />
+                      <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
                     </div>
-                    <div className="text-[11.5px] text-muted">
+                    <div className="text-muted text-[11.5px]">
                       <Money value={g.target} decimals={0} />
                       {g.target_date ? ` by ${monthLabel(g.target_date, "long")}` : ""}
                     </div>
                   </button>
-                  <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold", status.cls)}>
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
+                      status.cls,
+                    )}
+                  >
                     {status.label}
                   </span>
                 </div>
 
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-border/70">
+                <div className="bg-border/70 mt-3 h-2 overflow-hidden rounded-full">
                   <div
-                    className="h-full rounded-full bg-chart-1 transition-[width] duration-700"
+                    className="bg-chart-1 h-full rounded-full transition-[width] duration-700"
                     style={{ width: `${Math.max(2, pct * 100)}%` }}
                   />
                 </div>
-                <div className="mt-1.5 flex justify-between text-[11.5px] text-muted">
+                <div className="text-muted mt-1.5 flex justify-between text-[11.5px]">
                   <span>
-                    <Money value={g.saved} decimals={0} className="font-medium text-foreground" /> saved ·{" "}
-                    {formatPercent(pct, { decimals: 0 })}
+                    <Money value={g.saved} decimals={0} className="text-foreground font-medium" />{" "}
+                    saved · {formatPercent(pct, { decimals: 0 })}
                   </span>
-                  {g.eta && g.status !== "reached" ? <span>done {monthLabel(g.eta, "long")}</span> : null}
+                  {g.eta && g.status !== "reached" ? (
+                    <span>done {monthLabel(g.eta, "long")}</span>
+                  ) : null}
                 </div>
 
                 {g.target_date && g.status !== "reached" && g.status !== "missed" ? (
                   <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="rounded-xl bg-surface px-2.5 py-1.5">
+                    <div className="bg-surface rounded-xl px-2.5 py-1.5">
                       <div className="text-muted-2">Needed / month</div>
-                      <div className="text-[13px] font-semibold tabular-nums text-foreground">
+                      <div className="text-foreground text-[13px] font-semibold tabular-nums">
                         <Money value={g.needed_per_month} decimals={0} />
                       </div>
                     </div>
-                    <div className="rounded-xl bg-surface px-2.5 py-1.5">
+                    <div className="bg-surface rounded-xl px-2.5 py-1.5">
                       <div className="text-muted-2">Planned / month</div>
                       <div
                         className={cn(
@@ -1255,7 +1499,9 @@ export function GoalsCard({
                   </div>
                 ) : null}
 
-                <p className="mt-3 text-[12px] leading-relaxed text-foreground-soft">{g.suggestion}</p>
+                <p className="text-foreground-soft mt-3 text-[12px] leading-relaxed">
+                  {g.suggestion}
+                </p>
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   {g.categories.map((link) => {
@@ -1265,7 +1511,7 @@ export function GoalsCard({
                         key={link.id}
                         type="button"
                         onClick={() => c && onEditCategory(c)}
-                        className="focus-ring rounded-full border border-border px-2.5 py-0.5 text-[11px] text-foreground-soft hover:border-border-strong"
+                        className="focus-ring border-border text-foreground-soft hover:border-border-strong rounded-full border px-2.5 py-0.5 text-[11px]"
                       >
                         {link.name} · {formatNOK(link.amount, { decimals: 0 })}/mo
                       </button>
@@ -1283,7 +1529,7 @@ export function GoalsCard({
                           start: g.first_open_month,
                         })
                       }
-                      className="focus-ring inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent hover:bg-accent-soft/70"
+                      className="focus-ring bg-accent-soft text-accent hover:bg-accent-soft/70 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                     >
                       <Plus className="size-3" />
                       {g.categories.length ? "Add more" : "Plan it in the budget"}
@@ -1295,7 +1541,12 @@ export function GoalsCard({
           })}
         </ul>
       )}
-      <GoalDialog open={dialog.open} goal={dialog.goal} minMonth={data.current_month} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
+      <GoalDialog
+        open={dialog.open}
+        goal={dialog.goal}
+        minMonth={data.current_month}
+        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
+      />
     </Card>
   );
 }
