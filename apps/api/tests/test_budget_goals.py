@@ -193,3 +193,14 @@ def test_delete_goal_with_or_without_categories(db: Session) -> None:
     bs.save_category(db, {"name": "A pot", "type": "savings", "amount": "100", "goal_id": a})
     out = bs.delete_goal(db, a, with_categories=True)
     assert not any(c["name"] == "A pot" for c in out["categories"])
+
+
+def test_deleting_checked_pot_keeps_money_as_other(db: Session) -> None:
+    out = bs.save_category(db, {"name": "Old pot", "type": "savings", "amount": "500"})
+    pot = out["categories"][0]["id"]
+    bs.set_checkpoint(db, {"balances": {pot: "2000"}})
+    before = bs.checkpoint_total(db)
+    out = bs.delete_category(db, pot)
+    assert out["checkpoint"]["other"] == "2000"
+    assert pot not in out["checkpoint"]["balances"]
+    assert bs.checkpoint_total(db) == before

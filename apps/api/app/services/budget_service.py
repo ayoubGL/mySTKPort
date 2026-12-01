@@ -883,6 +883,12 @@ def delete_category(db: Session, category_id: str) -> dict[str, Any]:
     data = _load(db)
     _find(data, category_id)
     data["categories"] = [c for c in data["categories"] if c["id"] != category_id]
+    # Money a balance check found in this pot is still in the bank: keep it as
+    # "other savings" instead of leaving it on a category that no longer exists.
+    checkpoint = data.get("checkpoint")
+    if checkpoint and category_id in (checkpoint.get("balances") or {}):
+        moved = _dec(checkpoint["balances"].pop(category_id))
+        checkpoint["other"] = str(_dec(checkpoint.get("other")) + moved)
     _save(db, data)
     return build_budget(db)
 
