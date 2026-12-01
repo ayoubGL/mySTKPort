@@ -153,6 +153,16 @@ def delete_category(category_id: str, db: Session = Depends(get_db)) -> dict[str
     return _budget(lambda: budget_service.delete_category(db, category_id))
 
 
+@router.put("/budget/goal")
+def save_budget_goal(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _budget(lambda: budget_service.save_goal(db, payload))
+
+
+@router.delete("/budget/goal/{goal_id}")
+def delete_budget_goal(goal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _budget(lambda: budget_service.delete_goal(db, goal_id))
+
+
 @router.put("/budget/cell")
 def set_cell(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
     return _budget(lambda: budget_service.set_cell(db, payload))

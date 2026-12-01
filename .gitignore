@@ -49,3 +49,6 @@ apps/api/.coverage
 apps/web/coverage/
 tmp/
 .artifacts/
+
+# Personal notes (kept local, never published)
+instructions.md

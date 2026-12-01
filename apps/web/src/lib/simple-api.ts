@@ -190,6 +190,7 @@ export type BudgetCategory = {
   start: string | null;
   end: string | null;
   invest: boolean;
+  goal_id: string | null;
   target: string | null;
   target_date: string | null;
   start_balance: string;
@@ -209,6 +210,37 @@ export type BudgetCategory = {
   year_total: string;
 };
 
+export type BudgetGoalStatus = "reached" | "on_track" | "behind" | "not_started" | "missed";
+
+export type BudgetGoal = {
+  id: string;
+  name: string;
+  target: string;
+  target_date: string | null;
+  start_balance: string;
+  saved: string;
+  progress: string;
+  remaining: string;
+  planned_per_month: string;
+  needed_per_month: string;
+  shortfall_per_month: string;
+  to_save: string;
+  months_left: number;
+  first_open_month: string;
+  eta: string | null;
+  status: BudgetGoalStatus;
+  suggestion: string;
+  categories: { id: string; name: string; amount: string }[];
+};
+
+export type GoalInput = {
+  id?: string;
+  name: string;
+  target: string;
+  target_date?: string | null;
+  start_balance?: string | null;
+};
+
 export type BudgetInsight = { tone: "good" | "info" | "warn" | "bad"; title: string; body: string };
 
 export type BudgetPayload = {
@@ -217,6 +249,7 @@ export type BudgetPayload = {
   types: { id: BudgetType; label: string }[];
   income_default: string;
   categories: BudgetCategory[];
+  goals: BudgetGoal[];
   insights: BudgetInsight[];
   has_data: boolean;
   checkpoint: {
@@ -237,6 +270,7 @@ export type CategoryInput = {
   start?: string | null;
   end?: string | null;
   invest?: boolean;
+  goal_id?: string | null;
   target?: string | null;
   target_date?: string | null;
   start_balance?: string | null;
@@ -249,6 +283,8 @@ export const budgetApi = {
     request<BudgetPayload>("/budget/category", json("PUT", payload)),
   deleteCategory: (id: string) =>
     request<BudgetPayload>(`/budget/category/${id}`, { method: "DELETE" }),
+  saveGoal: (payload: GoalInput) => request<BudgetPayload>("/budget/goal", json("PUT", payload)),
+  deleteGoal: (id: string) => request<BudgetPayload>(`/budget/goal/${id}`, { method: "DELETE" }),
   setCell: (payload: {
     category_id: string;
     month: string;

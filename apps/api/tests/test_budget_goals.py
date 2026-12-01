@@ -1,0 +1,93 @@
+"""Savings goals fed by budget categories, and debt payoff notes."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.models import Setting
+from app.services import budget_service as bs
+
+
+@pytest.fixture()
+def db(seeded_db: Session, monkeypatch: pytest.MonkeyPatch) -> Session:
+    monkeypatch.setattr(bs, "current_month", lambda: "2026-12")
+    row = seeded_db.get(Setting, bs.BUDGET_KEY)
+    if row is not None:
+        seeded_db.delete(row)
+        seeded_db.commit()
+    bs.set_income_default(seeded_db, "40000")
+    return seeded_db
+
+
+def _goal(payload: dict, name: str) -> dict:
+    return next(g for g in payload["goals"] if g["name"] == name)
+
+
+def test_goal_without_categories_suggests_monthly_amount(db: Session) -> None:
+    out = bs.save_goal(db, {"name": "Bike", "target": "30000", "target_date": "2027-06"})
+    bike = _goal(out, "Bike")
+    # Dec 2026 .. Jun 2027 = 7 months
+    assert bike["months_left"] == 7
+    assert Decimal(bike["needed_per_month"]) == Decimal("4285.71")
+    assert bike["status"] == "not_started"
+    assert "4,286 kr a month" in bike["suggestion"]
+
+
+def test_linked_category_tracks_goal_and_stops_when_full(db: Session) -> None:
+    out = bs.save_goal(
+        db, {"name": "Bike", "target": "30000", "target_date": "2027-06", "start_balance": "2000"}
+    )
+    goal_id = _goal(out, "Bike")["id"]
+    out = bs.save_category(
+        db, {"name": "Bike pot", "type": "savings", "amount": "2000", "goal_id": goal_id}
+    )
+    bike = _goal(out, "Bike")
+    assert bike["status"] == "behind"
+    assert Decimal(bike["needed_per_month"]) == Decimal(4000)  # 28 000 / 7
+    assert Decimal(bike["shortfall_per_month"]) == Decimal(2000)
+
+    out = bs.save_category(
+        db,
+        {
+            "id": out["categories"][0]["id"],
+            "name": "Bike pot",
+            "type": "savings",
+            "amount": "5000",
+            "goal_id": goal_id,
+        },
+    )
+    bike = _goal(out, "Bike")
+    assert bike["status"] == "on_track"
+    assert bike["eta"] == "2027-05"  # 2000 + 6 * 5000 = 32 000 ≥ 30 000
+    values = out["categories"][0]["values"]
+    assert Decimal(values["2027-05"]) == Decimal(3000)  # only what is left
+    assert Decimal(values["2027-06"]) == 0  # money freed after the goal is full
+
+
+def test_deleting_goal_unlinks_categories(db: Session) -> None:
+    out = bs.save_goal(db, {"name": "House", "target": "100000"})
+    goal_id = _goal(out, "House")["id"]
+    bs.save_category(db, {"name": "House", "type": "savings", "amount": "1000", "goal_id": goal_id})
+    out = bs.delete_goal(db, goal_id)
+    assert out["goals"] == []
+    assert out["categories"][0]["goal_id"] is None
+
+
+def test_payoff_note_only_near_the_end(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    bs.save_category(
+        db,
+        {"name": "Klarna", "type": "debt", "amount": "500", "start": "2026-12", "end": "2027-11"},
+    )
+
+    def titles(month: str) -> list[str]:
+        monkeypatch.setattr(bs, "current_month", lambda: month)
+        return [i["title"] for i in bs.build_budget(db)["insights"] if "Klarna" in i["title"]]
+
+    assert titles("2026-12") == []
+    assert titles("2027-09") == []
+    assert titles("2027-10") == ["Klarna is paid off after Nov 2027"]
+    assert titles("2027-12") == ["Klarna is paid off"]
+    assert titles("2028-01") == []

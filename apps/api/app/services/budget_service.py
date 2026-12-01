@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -83,6 +83,7 @@ def _load(db: Session) -> dict[str, Any]:
     data.setdefault("income_default", "0")
     data.setdefault("income", {})
     data.setdefault("categories", [])
+    data.setdefault("goals", [])
     return data
 
 
@@ -159,6 +160,205 @@ def _pot_balance(
     )
 
 
+# ---------------------------------------------------------------- savings goals
+#
+# A goal ("Bike: 30 000 kr by Jun 2027") is fed by one or more savings categories that
+# carry its goal_id. Its balance is what it already had plus what is in the linked pots.
+# Linked categories stop contributing once the goal is full, so the plan frees that
+# money automatically (like a debt that is paid off).
+
+
+def _first_open_month(now: str, checkpoint: dict[str, Any] | None) -> str:
+    """First month whose contribution is not yet part of a known balance."""
+    if checkpoint and checkpoint["month"] >= now:
+        return add_months(checkpoint["month"], 1)
+    return now
+
+
+def _goal_links(data: dict[str, Any], goal_id: str) -> list[dict[str, Any]]:
+    return [
+        c
+        for c in data["categories"]
+        if c.get("goal_id") == goal_id and c.get("type") == "savings" and not c.get("invest")
+    ]
+
+
+def _goal_base(goal: dict[str, Any], links: list[dict[str, Any]], checkpoint: Any) -> Decimal:
+    """The goal's own opening balance. Once a balance check is done after it was set and
+    the goal has pots, the real pot balances already include that money."""
+    if checkpoint and links and checkpoint["month"] >= (goal.get("balance_as_of") or "0000-01"):
+        return ZERO
+    return _dec(goal.get("start_balance"))
+
+
+def _goal_saved(
+    goal: dict[str, Any],
+    links: list[dict[str, Any]],
+    series: dict[str, dict[str, Decimal]],
+    upto: str,
+    checkpoint: dict[str, Any] | None,
+) -> Decimal:
+    return _goal_base(goal, links, checkpoint) + sum(
+        (_pot_balance(c, series[c["id"]], upto, checkpoint) for c in links), ZERO
+    )
+
+
+def all_series(data: dict[str, Any], keys: list[str]) -> dict[str, dict[str, Decimal]]:
+    """Every category's amounts per month, with goal-linked pots capped at the target."""
+    series = {c["id"]: category_series(c, keys) for c in data["categories"]}
+    now = current_month()
+    checkpoint = data.get("checkpoint")
+    open_from = _first_open_month(now, checkpoint)
+    for goal in data.get("goals") or []:
+        target = _dec(goal.get("target"))
+        links = _goal_links(data, goal["id"])
+        if target <= 0 or not links:
+            continue
+        running = _goal_saved(goal, links, series, add_months(open_from, -1), checkpoint)
+        for key in keys:
+            if key < open_from:
+                continue
+            for c in links:
+                pay = min(series[c["id"]][key], max(ZERO, target - running))
+                series[c["id"]][key] = pay
+                running += pay
+    return series
+
+
+def _goal_view(
+    data: dict[str, Any],
+    goal: dict[str, Any],
+    series: dict[str, dict[str, Decimal]],
+    keys: list[str],
+    now: str,
+    leftover_now: Decimal,
+) -> dict[str, Any]:
+    checkpoint = data.get("checkpoint")
+    links = _goal_links(data, goal["id"])
+    open_from = _first_open_month(now, checkpoint)
+    target = _dec(goal.get("target"))
+    target_date = goal.get("target_date")
+    saved_now = _goal_saved(goal, links, series, now, checkpoint)
+    saved_before = _goal_saved(goal, links, series, add_months(open_from, -1), checkpoint)
+    # What the plan puts in from now on, before the cap (the user's intent).
+    planned = sum((_planned(c, open_from) for c in links), ZERO)
+
+    eta: str | None = now if saved_now >= target else None
+    if eta is None:
+        running = saved_before
+        for key in (k for k in keys if k >= open_from):
+            running += sum((series[c["id"]][key] for c in links), ZERO)
+            if running >= target:
+                eta = key
+                break
+    if eta is None and planned > 0:
+        # Beyond the visible range: extrapolate with the steady monthly amount.
+        last = keys[-1]
+        left = (
+            target
+            - saved_before
+            - sum((series[c["id"]][k] for c in links for k in keys if k >= open_from), ZERO)
+        )
+        months_more = int((left / planned).to_integral_value(rounding=ROUND_CEILING))
+        eta = add_months(last, months_more) if months_more < 600 else None
+
+    gap = max(ZERO, target - saved_before)
+    months_left = (
+        len(months_between(open_from, target_date))
+        if target_date and target_date >= open_from
+        else 0
+    )
+    needed = money(gap / months_left) if months_left and gap > 0 else ZERO
+
+    if saved_now >= target:
+        status = "reached"
+    elif not links or planned <= 0:
+        status = "not_started"
+    elif target_date and months_left == 0:
+        status = "missed"
+    elif target_date:
+        status = "on_track" if eta and eta <= target_date else "behind"
+    else:
+        status = "on_track" if eta else "behind"
+
+    suggestion = _goal_suggestion(
+        status, needed, planned, eta, target_date, open_from, leftover_now, gap
+    )
+    return {
+        "id": goal["id"],
+        "name": goal.get("name") or "Goal",
+        "target": str(money(target)),
+        "target_date": target_date,
+        "start_balance": str(money(_dec(goal.get("start_balance")))),
+        "saved": str(money(max(saved_now, ZERO))),
+        "progress": str(min(Decimal(1), max(ZERO, saved_now / target)).quantize(Decimal("0.001")))
+        if target > 0
+        else "0",
+        "remaining": str(money(max(ZERO, target - saved_now))),
+        "planned_per_month": str(money(planned)),
+        "needed_per_month": str(needed),
+        "shortfall_per_month": str(money(max(ZERO, needed - planned))),
+        "to_save": str(money(gap)),
+        "months_left": months_left,
+        "first_open_month": open_from,
+        "eta": eta,
+        "status": status,
+        "suggestion": suggestion,
+        "categories": [
+            {"id": c["id"], "name": c["name"], "amount": str(money(_planned(c, open_from)))}
+            for c in links
+        ],
+    }
+
+
+def _goal_suggestion(
+    status: str,
+    needed: Decimal,
+    planned: Decimal,
+    eta: str | None,
+    target_date: str | None,
+    open_from: str,
+    leftover_now: Decimal,
+    gap: Decimal,
+) -> str:
+    by = f" by {_label(target_date)}" if target_date else ""
+    if status == "reached":
+        return "Done. Its categories stop automatically, so that money is free again."
+    if status == "missed":
+        return "The date has passed. Pick a new date to get a fresh monthly amount."
+    if status == "not_started":
+        if needed > 0:
+            return (
+                f"Save {needed:,.0f} kr a month from {_label(open_from)} to get there{by}. "
+                "Link a savings category to this goal to plan it."
+            )
+        return "Link a savings category to start filling it, or set a date to get a monthly amount."
+    if status == "behind":
+        if not target_date:
+            return "The current plan never gets there. Add a monthly amount."
+        short = needed - planned
+        text = (
+            f"You plan {planned:,.0f} kr a month but need {needed:,.0f} kr to make it{by}. "
+            f"Add {short:,.0f} kr a month"
+        )
+        if eta:
+            text += f", or expect to get there in {_label(eta)}"
+        text += "."
+        if leftover_now >= short > 0:
+            text += f" This month's leftover ({leftover_now:,.0f} kr) would cover it."
+        return text
+    # on track
+    if target_date and eta and eta < target_date:
+        early = len(months_between(eta, target_date)) - 1
+        text = f"On track: done in {_label(eta)}, {early} month{'s' if early != 1 else ''} early."
+        if planned > needed * Decimal("1.15") and needed > 0:
+            text += f" {needed:,.0f} kr a month would still make it on time."
+        return text
+    if eta:
+        return f"On track: done in {_label(eta)}."
+    return f"{gap:,.0f} kr to go."
+
+
 def _goal_progress(
     category: dict[str, Any],
     series: dict[str, Decimal],
@@ -168,7 +368,7 @@ def _goal_progress(
     if category.get("type") != "savings":
         return None
     saved = _pot_balance(category, series, now, checkpoint)
-    target = _dec(category.get("target"))
+    target = ZERO if category.get("goal_id") else _dec(category.get("target"))
     out: dict[str, Any] = {"saved": str(money(saved)), "target": None, "eta": None}
     if target > 0:
         out["target"] = str(money(target))
@@ -253,15 +453,20 @@ def _insights(
         if not paying:
             continue
         last = paying[-1]
-        if last >= add_months(now, -1):
+        # Only relevant around the payoff: the month before, the last payment and the
+        # month the money is free. Not for the whole year ahead.
+        if add_months(last, -1) <= now <= add_months(last, 1):
             freed = s[last]
+            done = now > last
             out.append(
                 {
                     "tone": "good",
-                    "title": f"{category['name']} is paid off after {_label(last)}",
-                    "body": f"That frees about {freed:,.0f} kr a month from "
-                    f"{_label(add_months(last, 1))}. "
-                    "Decide now where it goes: a savings goal or stocks.",
+                    "title": f"{category['name']} is paid off"
+                    if done
+                    else f"{category['name']} is paid off after {_label(last)}",
+                    "body": f"That frees about {freed:,.0f} kr a month"
+                    + ("" if done else f" from {_label(add_months(last, 1))}")
+                    + ". Decide where it goes: a savings goal or stocks.",
                 }
             )
 
@@ -347,7 +552,7 @@ def build_budget(db: Session) -> dict[str, Any]:
     now = current_month()
     if now not in keys:
         keys = sorted({*keys, now})
-    series = {c["id"]: category_series(c, keys) for c in data["categories"]}
+    series = all_series(data, keys)
     totals = {key: sum((series[c["id"]][key] for c in data["categories"]), ZERO) for key in keys}
 
     months = []
@@ -381,6 +586,7 @@ def build_budget(db: Session) -> dict[str, Any]:
                 "start": c.get("start"),
                 "end": c.get("end"),
                 "invest": bool(c.get("invest")),
+                "goal_id": c.get("goal_id"),
                 "target": c.get("target"),
                 "target_date": c.get("target_date"),
                 "start_balance": c.get("start_balance") or "0",
@@ -393,9 +599,13 @@ def build_budget(db: Session) -> dict[str, Any]:
             }
         )
 
+    leftover_now = _income(data, now) - totals[now]
+    goals = [_goal_view(data, g, series, keys, now, leftover_now) for g in data["goals"]]
+
     return {
         "current_month": now,
         "months": months,
+        "goals": goals,
         "types": [{"id": t, "label": TYPE_LABELS[t]} for t in TYPES],
         "income_default": str(money(_dec(data.get("income_default")))),
         "categories": categories,
@@ -437,7 +647,7 @@ def monthly_flows(db: Session, keys: list[str]) -> dict[str, dict[str, Decimal]]
     out: dict[str, dict[str, Decimal]] = {}
     if not data["categories"]:
         return out
-    series = {c["id"]: category_series(c, keys) for c in data["categories"]}
+    series = all_series(data, keys)
     for key in keys:
         allocated = sum((series[c["id"]][key] for c in data["categories"]), ZERO)
         saving = sum(
@@ -484,6 +694,11 @@ def save_category(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     end = month_key(payload["end"]) if payload.get("end") else None
     if end and end < start:
         raise BudgetProblem("The end month is before the start month.")
+    goal_id = payload.get("goal_id") or None
+    if goal_id and (ctype != "savings" or payload.get("invest")):
+        goal_id = None
+    if goal_id and not any(g["id"] == goal_id for g in data["goals"]):
+        raise BudgetProblem("That goal no longer exists.")
     fields = {
         "name": name[:80],
         "type": ctype,
@@ -491,6 +706,7 @@ def save_category(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         "start": start,
         "end": end,
         "invest": bool(payload.get("invest")) and ctype == "savings",
+        "goal_id": goal_id,
         "target": str(_dec(payload["target"])) if payload.get("target") else None,
         "target_date": month_key(payload["target_date"]) if payload.get("target_date") else None,
         "start_balance": str(_dec(payload.get("start_balance"))),
@@ -506,6 +722,54 @@ def save_category(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         category.update(fields)
     else:
         data["categories"].append({"id": uuid.uuid4().hex[:10], "overrides": {}, **fields})
+    _save(db, data)
+    return build_budget(db)
+
+
+def save_goal(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    data = _load(db)
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise BudgetProblem("Give the goal a name.")
+    target = _dec(payload.get("target"))
+    if target <= 0:
+        raise BudgetProblem("The target must be a positive amount.")
+    target_date = month_key(payload["target_date"]) if payload.get("target_date") else None
+    if target_date and target_date < current_month():
+        raise BudgetProblem("Pick a date from this month on.")
+    start_balance = _dec(payload.get("start_balance"))
+    if start_balance < 0:
+        raise BudgetProblem("Already saved can't be negative.")
+    fields = {
+        "name": name[:60],
+        "target": str(target),
+        "target_date": target_date,
+        "start_balance": str(start_balance),
+    }
+    goal_id = payload.get("id")
+    if goal_id:
+        goal = next((g for g in data["goals"] if g["id"] == goal_id), None)
+        if goal is None:
+            raise BudgetProblem("Goal not found.", status_code=404)
+        if _dec(goal.get("start_balance")) != start_balance:
+            fields["balance_as_of"] = current_month()
+        goal.update(fields)
+    else:
+        data["goals"].append(
+            {"id": uuid.uuid4().hex[:10], "balance_as_of": current_month(), **fields}
+        )
+    _save(db, data)
+    return build_budget(db)
+
+
+def delete_goal(db: Session, goal_id: str) -> dict[str, Any]:
+    data = _load(db)
+    if not any(g["id"] == goal_id for g in data["goals"]):
+        raise BudgetProblem("Goal not found.", status_code=404)
+    data["goals"] = [g for g in data["goals"] if g["id"] != goal_id]
+    for category in data["categories"]:
+        if category.get("goal_id") == goal_id:
+            category["goal_id"] = None
     _save(db, data)
     return build_budget(db)
 
@@ -600,6 +864,7 @@ def import_grid(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         "income_default": str(common_income),
         "income": {k: str(v) for k, v in income_map.items() if v != common_income},
         "categories": [],
+        "goals": _load(db)["goals"],
     }
     for row in payload.get("rows") or []:
         values = [_dec(v) for v in row.get("values") or []]
@@ -654,9 +919,10 @@ def set_checkpoint(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         raise BudgetProblem("Balances can't be negative.")
     keys = _range(data)
     previous = data.get("checkpoint")
-    expected = sum(
-        (_pot_balance(p, category_series(p, keys), key, previous) for p in pots), ZERO
-    ) + (_dec(previous.get("other")) if previous else ZERO)
+    series = all_series(data, keys)
+    expected = sum((_pot_balance(p, series[p["id"]], key, previous) for p in pots), ZERO) + (
+        _dec(previous.get("other")) if previous else ZERO
+    )
     actual = sum((_dec(v) for v in balances.values()), ZERO) + other
     data["checkpoint"] = {
         "month": key,

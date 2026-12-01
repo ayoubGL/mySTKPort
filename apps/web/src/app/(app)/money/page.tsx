@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { ErrorState } from "@/components/common/error-state";
 import { Money } from "@/components/common/money";
-import { CategoryDialog, Insights, MonthView, SavingsGoals, YearGrid } from "@/components/simple/budget";
+import { CategoryDialog, GoalsCard, Insights, MonthView, SavingsGoals, YearGrid } from "@/components/simple/budget";
 import { WealthChart } from "@/components/simple/wealth-chart";
 import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
   useMoney,
   useMoneyMutation,
   type BudgetCategory,
+  type CategoryInput,
   type MoneyGoal,
   type MoneyPayload,
 } from "@/lib/simple-api";
@@ -82,7 +83,7 @@ function Goals({ data }: { data: MoneyPayload }) {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Target className="size-4 text-accent" />
-          <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">Goals by year</h2>
+          <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">Total wealth by year</h2>
         </div>
         {!adding ? (
           <Button size="sm" variant="soft" onClick={() => setAdding(true)}>
@@ -183,7 +184,11 @@ export default function MoneyPage() {
   const budget = useBudget();
   const [view, setView] = useState<"month" | "year">("month");
   const [month, setMonth] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ open: boolean; category: BudgetCategory | null }>({
+  const [dialog, setDialog] = useState<{
+    open: boolean;
+    category: BudgetCategory | null;
+    preset?: Partial<CategoryInput> | null;
+  }>({
     open: false,
     category: null,
   });
@@ -209,7 +214,8 @@ export default function MoneyPage() {
   if (budget.isError || !plan) return <ErrorState error={budget.error} onRetry={() => budget.refetch()} />;
 
   const rate = data.savings_rate === null ? null : parseNumber(data.savings_rate);
-  const openCategory = (category: BudgetCategory | null) => setDialog({ open: true, category });
+  const openCategory = (category: BudgetCategory | null) => setDialog({ open: true, category, preset: null });
+  const addForGoal = (preset: Partial<CategoryInput>) => setDialog({ open: true, category: null, preset });
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -276,6 +282,8 @@ export default function MoneyPage() {
         </>
       )}
 
+      <GoalsCard data={plan} onAddCategory={addForGoal} onEditCategory={openCategory} />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <SavingsGoals data={plan} onEdit={openCategory} />
         <Goals data={data} />
@@ -303,6 +311,8 @@ export default function MoneyPage() {
       <CategoryDialog
         open={dialog.open}
         category={dialog.category}
+        preset={dialog.preset}
+        goals={plan.goals}
         currentMonth={activeMonth || plan.current_month}
         onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
       />
