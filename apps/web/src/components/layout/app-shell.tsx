@@ -173,7 +173,7 @@ function MobileNavSheet({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
+      <DialogContent layout="custom"
         showClose={false}
         className="left-0 top-0 h-dvh w-[88%] max-w-[330px] translate-x-0 translate-y-0 overflow-hidden rounded-none border-y-0 border-l-0 border-r-white/10 p-0"
       >

@@ -182,6 +182,11 @@ def set_cell(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str
     return _budget(lambda: budget_service.set_cell(db, payload))
 
 
+@router.put("/budget/month")
+def set_month(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _budget(lambda: budget_service.set_month(db, payload))
+
+
 @router.put("/budget/import")
 def import_grid(payload: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
     return _budget(lambda: budget_service.import_grid(db, payload))

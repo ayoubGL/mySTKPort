@@ -909,6 +909,35 @@ def set_cell(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     """Change one month's amount. scope='month' overrides that month only;
     scope='onward' changes the default from that month on (keeping history)."""
     data = _load(db)
+    _apply_cell(data, payload)
+    _save(db, data)
+    return build_budget(db)
+
+
+def set_month(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    """Save a whole month at once: {"month": "2027-01", "scope": "month"|"onward",
+    "cells": [{"category_id": "income"|<id>, "amount": "1234"}, ...]}. All or nothing."""
+    data = _load(db)
+    month = payload.get("month") or current_month(data)
+    scope = payload.get("scope", "month")
+    cells = payload.get("cells") or []
+    if not isinstance(cells, list):
+        raise BudgetProblem("Send the amounts as a list.")
+    for cell in cells:
+        _apply_cell(
+            data,
+            {
+                "category_id": cell.get("category_id"),
+                "amount": cell.get("amount"),
+                "month": month,
+                "scope": cell.get("scope", scope),
+            },
+        )
+    _save(db, data)
+    return build_budget(db)
+
+
+def _apply_cell(data: dict[str, Any], payload: dict[str, Any]) -> None:
     key = month_key(payload.get("month") or current_month(data))
     value = _dec(payload.get("amount"))
     if value < 0:
@@ -928,8 +957,7 @@ def set_cell(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
             data["income_default"] = str(value)
         else:
             data["income"][key] = str(value)
-        _save(db, data)
-        return build_budget(db)
+        return
 
     category = _find(data, str(target))
     overrides: dict[str, str] = category.setdefault("overrides", {})
@@ -958,8 +986,6 @@ def set_cell(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
                 overrides.setdefault(k, "0")
             overrides[key] = str(value)
             category["end"] = None
-    _save(db, data)
-    return build_budget(db)
 
 
 def set_payday(db: Session, payload: dict[str, Any]) -> dict[str, Any]:

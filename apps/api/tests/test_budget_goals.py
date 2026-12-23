@@ -256,3 +256,52 @@ def test_targets_per_kind_and_projection_from_plan(db: Session) -> None:
     assert "2027-cash" not in {g["id"] for g in out["goals"]}
     out = money_service.delete_goal(db, "2027-investing")
     assert "2027-investing" not in {g["id"] for g in out["goals"]}
+
+
+def test_set_month_saves_every_amount_at_once(db: Session) -> None:
+    out = bs.save_category(db, {"name": "Rent", "type": "fixed", "amount": "10000"})
+    rent = out["categories"][0]["id"]
+    out = bs.save_category(db, {"name": "Gym", "type": "subscription", "amount": "400"})
+    gym = next(c["id"] for c in out["categories"] if c["name"] == "Gym")
+
+    out = bs.set_month(
+        db,
+        {
+            "month": "2027-02",
+            "scope": "month",
+            "cells": [
+                {"category_id": "income", "amount": "42000"},
+                {"category_id": rent, "amount": "11000"},
+                {"category_id": gym, "amount": "0"},
+            ],
+        },
+    )
+    feb = next(m for m in out["months"] if m["month"] == "2027-02")
+    assert Decimal(feb["income"]) == Decimal(42000)
+    by_id = {c["id"]: c for c in out["categories"]}
+    assert Decimal(by_id[rent]["values"]["2027-02"]) == Decimal(11000)
+    assert Decimal(by_id[gym]["values"]["2027-02"]) == Decimal(0)
+    # Only that month changed; the next one keeps the plan.
+    assert Decimal(by_id[rent]["values"]["2027-03"]) == Decimal(10000)
+
+    # Reloading from the database returns the same numbers.
+    again = {c["id"]: c for c in bs.build_budget(db)["categories"]}
+    assert Decimal(again[rent]["values"]["2027-02"]) == Decimal(11000)
+
+
+def test_set_month_rejects_a_bad_amount_without_saving_anything(db: Session) -> None:
+    out = bs.save_category(db, {"name": "Rent", "type": "fixed", "amount": "10000"})
+    rent = out["categories"][0]["id"]
+    with pytest.raises(bs.BudgetProblem):
+        bs.set_month(
+            db,
+            {
+                "month": "2027-02",
+                "cells": [
+                    {"category_id": rent, "amount": "9000"},
+                    {"category_id": "income", "amount": "-5"},
+                ],
+            },
+        )
+    again = {c["id"]: c for c in bs.build_budget(db)["categories"]}
+    assert Decimal(again[rent]["values"]["2027-02"]) == Decimal(10000)

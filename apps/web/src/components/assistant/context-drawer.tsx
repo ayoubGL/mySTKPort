@@ -116,7 +116,7 @@ export function ContextDrawer({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
+      <DialogContent layout="custom"
         showClose={false}
         className="left-auto right-0 top-0 flex h-dvh w-full max-w-[48rem] translate-x-0 translate-y-0 flex-col rounded-none border-y-0 border-r-0 p-0 sm:rounded-l-[28px] sm:border-l"
       >

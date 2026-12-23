@@ -323,6 +323,11 @@ export const budgetApi = {
     amount: string;
     scope: "month" | "onward";
   }) => request<BudgetPayload>("/budget/cell", json("PUT", payload)),
+  setMonth: (payload: {
+    month: string;
+    scope: "month" | "onward";
+    cells: { category_id: string; amount: string }[];
+  }) => request<BudgetPayload>("/budget/month", json("PUT", payload)),
   setCheckpoint: (payload: { balances: Record<string, string>; other: string }) =>
     request<BudgetPayload>("/budget/checkpoint", json("PUT", payload)),
 };

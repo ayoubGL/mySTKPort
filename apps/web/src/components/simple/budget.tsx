@@ -27,6 +27,7 @@ import { Card } from "@/components/ui/card";
 import { DayCalendar, MonthPicker, Popover, formatIsoDate } from "@/components/ui/date-picker";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { errorMessage } from "@/lib/api";
 import {
   budgetApi,
@@ -297,6 +298,81 @@ function PaydayControl({ data, index }: { data: BudgetPayload; index: number }) 
 
 /* ------------------------------------------------------------------ month view */
 
+const PEEK_KEY = "budget.peeked-months";
+
+function readPeeked(): string[] {
+  try {
+    const raw = window.localStorage.getItem(PEEK_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((m): m is string => typeof m === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberPeek(month: string) {
+  try {
+    const list = readPeeked().filter((m) => m !== month);
+    window.localStorage.setItem(PEEK_KEY, JSON.stringify([...list, month].slice(-24)));
+  } catch {
+    /* private mode: the plan still shows for this visit */
+  }
+}
+
+/** Keep what the user typed: digits, one decimal separator, spaces dropped. */
+function cleanAmount(raw: string) {
+  return raw.replace(/\s/g, "").replace(",", ".");
+}
+
+function sameAmount(a: string, b: string) {
+  return parseNumber(cleanAmount(a)) === parseNumber(b);
+}
+
+function AmountField({
+  id,
+  value,
+  onChange,
+  onEnter,
+  label,
+  large,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  onEnter?: () => void;
+  label: string;
+  large?: boolean;
+}) {
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        inputMode="decimal"
+        enterKeyHint="next"
+        autoComplete="off"
+        aria-label={label}
+        placeholder="0"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && onEnter) {
+            e.preventDefault();
+            onEnter();
+          }
+        }}
+        onFocus={(e) => e.currentTarget.select()}
+        className={cn(
+          "pr-9 text-right tabular-nums",
+          large ? "h-11 text-[17px] font-semibold" : "h-10 w-[128px] sm:w-[136px]",
+        )}
+      />
+      <span className="text-muted-2 pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px]">
+        kr
+      </span>
+    </div>
+  );
+}
+
 export function MonthView({
   data,
   month,
@@ -308,17 +384,18 @@ export function MonthView({
   setMonth: (m: string) => void;
   onEditCategory: (c: BudgetCategory | null) => void;
 }) {
-  const cell = useBudgetMutation(budgetApi.setCell);
+  const saveMonth = useBudgetMutation(budgetApi.setMonth);
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
-  const [peek, setPeek] = useState<string | null>(null);
+  const [peeked, setPeeked] = useState<string[]>([]);
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const [scope, setScope] = useState<"month" | "onward">("month");
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const focusOnOpen = useRef<string | null>(null);
+
+  useEffect(() => setPeeked(readPeeked()), []);
+
   const idx = data.months.findIndex((m) => m.month === month);
   const info = data.months[idx];
-  if (!info) return null;
-  const upcoming = !info.is_past && !info.is_current;
-  const hideUntilPayday = upcoming && peek !== month;
-  const income = parseNumber(info.income);
-  const allocated = parseNumber(info.allocated);
-  const leftover = parseNumber(info.leftover);
 
   const groups = TYPE_ORDER.map((type) => ({
     type,
@@ -329,24 +406,137 @@ export function MonthView({
           ((!c.end || c.end >= month) && (!c.start || c.start <= month))),
     ),
   })).filter((g) => g.rows.length > 0);
+  const rows = groups.flatMap((g) => g.rows);
 
-  const save = (categoryId: string) => (amount: string, scope: "month" | "onward") =>
-    cell.mutate({ category_id: categoryId, month, amount, scope });
+  const original = (id: string) =>
+    id === "income"
+      ? (info?.income ?? "0")
+      : (data.categories.find((c) => c.id === id)?.values[month] ?? "0");
+  const changed = draft
+    ? Object.entries(draft).filter(([id, v]) => !sameAmount(v, original(id)))
+    : [];
+  const dirty = changed.length > 0;
+  const invalid = draft
+    ? Object.values(draft).some((v) => {
+        const t = cleanAmount(v);
+        return t !== "" && (!/^\d*\.?\d*$/.test(t) || t === ".");
+      })
+    : false;
+
+  // Warn before leaving the page with unsaved amounts.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (!draft || !focusOnOpen.current) return;
+    const el = document.getElementById(`amt-${focusOnOpen.current}`);
+    focusOnOpen.current = null;
+    el?.focus();
+  }, [draft]);
+
+  useEffect(() => {
+    if (!savedAt) return;
+    const t = window.setTimeout(() => setSavedAt(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [savedAt]);
+
+  if (!info) return null;
+  const upcoming = !info.is_past && !info.is_current;
+  const editing = draft !== null;
+  const hideUntilPayday = upcoming && !editing && !peeked.includes(month);
+
+  const startEditing = (focusId?: string) => {
+    const next: Record<string, string> = { income: String(parseNumber(info.income) || "") };
+    for (const c of rows) next[c.id] = String(parseNumber(c.values[month]) || "");
+    focusOnOpen.current = focusId ?? null;
+    setScope("month");
+    saveMonth.reset();
+    setDraft(next);
+  };
+  const stopEditing = () => {
+    if (dirty && !window.confirm("Discard the amounts you changed?")) return false;
+    setDraft(null);
+    saveMonth.reset();
+    return true;
+  };
+  const go = (to: number) => {
+    const target = data.months[to];
+    if (!target || (editing && !stopEditing())) return;
+    setMonth(target.month);
+  };
+  const peek = () => {
+    rememberPeek(month);
+    setPeeked((p) => [...p, month]);
+  };
+  const submit = () => {
+    if (!dirty || invalid) {
+      if (!dirty) setDraft(null);
+      return;
+    }
+    saveMonth.mutate(
+      {
+        month,
+        scope,
+        cells: changed.map(([category_id, amount]) => ({
+          category_id,
+          amount: cleanAmount(amount) || "0",
+        })),
+      },
+      {
+        onSuccess: () => {
+          if (upcoming) peek();
+          setDraft(null);
+          setSavedAt(month);
+        },
+      },
+    );
+  };
+  const nextField = (id: string) => {
+    const order = ["income", ...rows.map((c) => c.id)];
+    const nextId = order[order.indexOf(id) + 1];
+    const el = nextId ? document.getElementById(`amt-${nextId}`) : null;
+    if (el) el.focus();
+    else submit();
+  };
+  const fieldProps = (id: string, label: string) => ({
+    id: `amt-${id}`,
+    label,
+    value: draft?.[id] ?? "",
+    onChange: (v: string) => setDraft((d) => (d ? { ...d, [id]: v } : d)),
+    onEnter: () => nextField(id),
+  });
+
+  // While editing, the totals follow what's typed.
+  const draftTotal = (id: string) => parseNumber(cleanAmount(draft?.[id] ?? "")) || 0;
+  const income = editing ? draftTotal("income") : parseNumber(info.income);
+  const allocated = editing
+    ? rows.reduce((s, c) => s + draftTotal(c.id), 0) +
+      // categories not shown this month still count in the server's total
+      Math.max(
+        0,
+        parseNumber(info.allocated) - rows.reduce((s, c) => s + parseNumber(c.values[month]), 0),
+      )
+    : parseNumber(info.allocated);
+  const leftover = income - allocated;
 
   return (
     <Card className="overflow-visible p-0">
-      <div className="border-border flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4 sm:px-6">
-        <div className="flex items-center gap-1">
+      <div className="border-border flex flex-col gap-3 border-b px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-4">
+        <div className="flex items-center justify-between gap-1 sm:justify-start">
           <Button
             variant="ghost"
-            size="iconSm"
-            onClick={() => idx > 0 && setMonth(data.months[idx - 1]!.month)}
+            size="icon"
+            onClick={() => go(idx - 1)}
             disabled={idx <= 0}
             aria-label="Previous month"
           >
             <ChevronLeft />
           </Button>
-          <div className="min-w-[170px] text-center">
+          <div className="min-w-0 flex-1 text-center sm:min-w-[170px] sm:flex-none">
             <div className="text-foreground text-[16px] font-semibold tracking-[-0.02em]">
               {monthLabel(month, "long")}
             </div>
@@ -354,48 +544,91 @@ export function MonthView({
           </div>
           <Button
             variant="ghost"
-            size="iconSm"
-            onClick={() => idx < data.months.length - 1 && setMonth(data.months[idx + 1]!.month)}
+            size="icon"
+            onClick={() => go(idx + 1)}
             disabled={idx >= data.months.length - 1}
             aria-label="Next month"
           >
             <ChevronRight />
           </Button>
         </div>
-        <Button size="sm" variant="soft" onClick={() => onEditCategory(null)}>
-          <Plus /> Category
-        </Button>
+        {editing ? null : (
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+            <AnimatePresence>
+              {savedAt === month ? (
+                <motion.span
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="text-healthy col-span-2 inline-flex items-center justify-center gap-1 text-[12px] font-medium sm:col-span-1"
+                >
+                  <Check className="size-3.5" /> Saved
+                </motion.span>
+              ) : null}
+            </AnimatePresence>
+            <Button size="sm" variant="secondary" className="h-9" onClick={() => startEditing()}>
+              <Pencil /> Edit month
+            </Button>
+            <Button size="sm" variant="soft" className="h-9" onClick={() => onEditCategory(null)}>
+              <Plus /> Category
+            </Button>
+          </div>
+        )}
       </div>
 
       {hideUntilPayday ? (
-        <UpcomingMonth data={data} info={info} onPeek={() => setPeek(month)} />
+        <UpcomingMonth data={data} info={info} onPeek={peek} onFill={() => startEditing()} />
       ) : (
-        <>
-          <div className="bg-border grid gap-px sm:grid-cols-3">
-            <div className="bg-card px-5 py-4 sm:px-6">
-              <div className="text-muted text-[11px]">Income</div>
-              <div className="mt-1 text-[20px] font-semibold tracking-[-0.03em]">
-                <EditableAmount
-                  value={info.income}
-                  month={month}
-                  label="Income"
-                  overridden={info.income_overridden}
-                  onSave={save("income")}
-                  className="-ml-1.5"
-                />
-              </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && editing) stopEditing();
+          }}
+        >
+          <div className="bg-border grid grid-cols-3 gap-px">
+            <div className={cn("bg-card px-3 py-3.5 sm:px-6 sm:py-4", editing && "col-span-3")}>
+              <label htmlFor="amt-income" className="text-muted block text-[11px]">
+                Income{editing ? ` · ${monthLabel(month, "long")}` : ""}
+              </label>
+              {editing ? (
+                <div className="mt-1.5 sm:max-w-[260px]">
+                  <AmountField {...fieldProps("income", "Income")} large />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startEditing("income")}
+                  className={cn(
+                    "focus-ring hover:text-accent mt-1 -ml-1 rounded-lg px-1 text-left text-[16px] font-semibold tracking-[-0.03em] tabular-nums transition-colors sm:text-[20px]",
+                    info.income_overridden &&
+                      "decoration-muted-2 underline decoration-dotted underline-offset-4",
+                  )}
+                  title="Tap to change"
+                >
+                  <Money value={info.income} decimals={0} />
+                </button>
+              )}
             </div>
-            <div className="bg-card px-5 py-4 sm:px-6">
+            <div className="bg-card px-3 py-3.5 sm:px-6 sm:py-4">
               <div className="text-muted text-[11px]">Planned</div>
-              <div className="text-foreground mt-1 text-[20px] font-semibold tracking-[-0.03em] tabular-nums">
+              <div className="text-foreground mt-1 text-[16px] font-semibold tracking-[-0.03em] tabular-nums sm:text-[20px]">
                 <Money value={allocated} decimals={0} />
               </div>
             </div>
-            <div className={cn("px-5 py-4 sm:px-6", leftover < 0 ? "bg-danger-soft" : "bg-card")}>
+            <div
+              className={cn(
+                "px-3 py-3.5 sm:px-6 sm:py-4",
+                leftover < 0 ? "bg-danger-soft" : "bg-card",
+                editing && "col-span-2",
+              )}
+            >
               <div className="text-muted text-[11px]">Leftover</div>
               <div
                 className={cn(
-                  "mt-1 text-[20px] font-semibold tracking-[-0.03em] tabular-nums",
+                  "mt-1 text-[16px] font-semibold tracking-[-0.03em] tabular-nums sm:text-[20px]",
                   leftover < 0 ? "text-danger" : "text-healthy",
                 )}
               >
@@ -404,15 +637,23 @@ export function MonthView({
             </div>
           </div>
 
-          {!info.is_past && !info.is_current ? (
-            <div className="bg-surface text-muted mx-5 mt-4 flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] sm:mx-6">
-              <Banknote className="text-muted-2 size-3.5 shrink-0" />
-              This is the plan. Nothing here counts toward your pots or wealth until the salary
-              arrives on {formatIsoDate(info.starts_on, true)}.
+          {upcoming && !editing ? (
+            <div className="bg-surface text-muted mx-4 mt-4 flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] leading-relaxed sm:mx-6">
+              <Banknote className="text-muted-2 mt-0.5 size-3.5 shrink-0" />
+              <span>
+                This is the plan. Nothing here counts toward your pots or wealth until the salary
+                arrives on {formatIsoDate(info.starts_on, true)}.
+              </span>
             </div>
           ) : null}
-          {income > 0 ? (
-            <div className="px-5 pt-4 sm:px-6">
+          {editing ? (
+            <div className="bg-accent-soft/60 text-foreground-soft mx-4 mt-4 rounded-xl px-3 py-2 text-[12px] leading-relaxed sm:mx-6">
+              Type this month&apos;s amounts, then press <strong>Save</strong>. Nothing is saved
+              until you do.
+            </div>
+          ) : null}
+          {!editing && income > 0 ? (
+            <div className="px-4 pt-4 sm:px-6">
               <div className="bg-border/60 flex h-2.5 overflow-hidden rounded-full">
                 {TYPE_ORDER.map((type) => {
                   const v = parseNumber(info.by_type[type]);
@@ -442,12 +683,15 @@ export function MonthView({
             </div>
           ) : null}
 
-          <div className="divide-border divide-y px-2 pt-3 pb-2 sm:px-3">
+          <div className="divide-border divide-y px-1.5 pt-3 pb-2 sm:px-3">
             {groups.map((group) => {
-              const subtotal = group.rows.reduce((s, c) => s + parseNumber(c.values[month]), 0);
+              const subtotal = group.rows.reduce(
+                (s, c) => s + (editing ? draftTotal(c.id) : parseNumber(c.values[month])),
+                0,
+              );
               return (
                 <section key={group.type} className="py-2">
-                  <div className="flex items-center justify-between px-3 py-1.5">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 sm:px-3">
                     <span className="text-muted flex items-center gap-2 text-[11px] font-semibold tracking-[0.1em] uppercase">
                       <span className={cn("size-2 rounded-full", typeMeta[group.type].dot)} />
                       {typeMeta[group.type].label}
@@ -457,65 +701,145 @@ export function MonthView({
                     </span>
                   </div>
                   <ul>
-                    {group.rows.map((c) => (
-                      <li
-                        key={c.id}
-                        className="group hover:bg-surface flex items-center gap-2 rounded-xl px-3 py-1.5 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onEditCategory(c)}
-                          className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded text-left"
+                    {group.rows.map((c) => {
+                      const goal = c.goal_id ? goalById.get(c.goal_id) : undefined;
+                      const value = parseNumber(c.values[month]);
+                      const note =
+                        c.debt?.paid_off_after && c.debt.paid_off_after >= month && value > 0
+                          ? c.debt.paid_off_after === month
+                            ? "last payment"
+                            : `until ${monthLabel(c.debt.paid_off_after, "long")}`
+                          : null;
+                      const tags =
+                        c.invest || goal || (!c.goal_id && c.goal?.target) || note ? (
+                          <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            {c.invest ? (
+                              <span className="bg-accent-soft text-accent rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-[0.08em] uppercase">
+                                Ideas
+                              </span>
+                            ) : null}
+                            {goal ? (
+                              <span className="bg-chart-1/10 text-foreground-soft inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+                                <Target className="size-2.5 shrink-0" />
+                                <span className="truncate">{goal.name}</span>{" "}
+                                {formatPercent(goal.progress, { decimals: 0 })}
+                              </span>
+                            ) : null}
+                            {!c.goal_id && c.goal?.target ? (
+                              <span className="text-muted-2 text-[10.5px]">
+                                {formatPercent(c.goal.progress ?? 0, { decimals: 0 })} of goal
+                              </span>
+                            ) : null}
+                            {note ? (
+                              <span className="text-muted-2 text-[10.5px]">{note}</span>
+                            ) : null}
+                          </span>
+                        ) : null;
+                      return (
+                        <li
+                          key={c.id}
+                          className={cn(
+                            "group flex min-h-12 items-center gap-3 rounded-xl px-2.5 py-1.5 transition-colors sm:px-3",
+                            !editing && "hover:bg-surface",
+                          )}
                         >
-                          <span className="text-foreground truncate text-[13px]">{c.name}</span>
-                          {c.invest ? (
-                            <span className="bg-accent-soft text-accent rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-[0.08em] uppercase">
-                              Ideas
-                            </span>
-                          ) : null}
-                          {c.goal_id && goalById.get(c.goal_id) ? (
-                            <span className="bg-chart-1/10 text-foreground-soft inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
-                              <Target className="size-2.5" />
-                              {goalById.get(c.goal_id)!.name}{" "}
-                              {formatPercent(goalById.get(c.goal_id)!.progress, { decimals: 0 })}
-                            </span>
-                          ) : null}
-                          {!c.goal_id && c.goal?.target ? (
-                            <span className="text-muted-2 text-[10.5px]">
-                              {formatPercent(c.goal.progress ?? 0, { decimals: 0 })} of goal
-                            </span>
-                          ) : null}
-                          {c.debt?.paid_off_after &&
-                          c.debt.paid_off_after >= month &&
-                          parseNumber(c.values[month]) > 0 ? (
-                            <span className="text-muted-2 text-[10.5px]">
-                              {c.debt.paid_off_after === month
-                                ? "last payment"
-                                : `until ${monthLabel(c.debt.paid_off_after, "long")}`}
-                            </span>
-                          ) : null}
-                          <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-                        </button>
-                        <EditableAmount
-                          value={c.values[month] ?? "0"}
-                          month={month}
-                          label={c.name}
-                          overridden={c.overridden.includes(month)}
-                          onSave={save(c.id)}
-                          className="text-[13px]"
-                        />
-                      </li>
-                    ))}
+                          {editing ? (
+                            <label htmlFor={`amt-${c.id}`} className="flex min-w-0 flex-1 flex-col">
+                              <span className="text-foreground truncate text-[13.5px]">
+                                {c.name}
+                              </span>
+                              {tags}
+                            </label>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onEditCategory(c)}
+                              className="focus-ring flex min-w-0 flex-1 flex-col items-start rounded text-left"
+                            >
+                              <span className="flex max-w-full items-center gap-1.5">
+                                <span className="text-foreground truncate text-[13.5px]">
+                                  {c.name}
+                                </span>
+                                <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                              </span>
+                              {tags}
+                            </button>
+                          )}
+                          {editing ? (
+                            <AmountField {...fieldProps(c.id, c.name)} />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startEditing(c.id)}
+                              className={cn(
+                                "focus-ring hover:bg-accent-soft hover:text-accent -mr-1 min-h-9 shrink-0 rounded-lg px-2 text-[13.5px] tabular-nums transition-colors",
+                                value === 0 ? "text-muted-2" : "text-foreground",
+                                c.overridden.includes(month) &&
+                                  "decoration-muted-2 underline decoration-dotted underline-offset-4",
+                              )}
+                              title={
+                                c.overridden.includes(month)
+                                  ? "Changed for this month only"
+                                  : "Tap to change"
+                              }
+                            >
+                              {value === 0 ? "–" : <Money value={value} decimals={0} />}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               );
             })}
           </div>
-        </>
+
+          {editing ? (
+            <div className="border-border bg-card/95 sticky bottom-[calc(4.25rem+max(env(safe-area-inset-bottom),0.5rem))] z-20 rounded-b-[inherit] border-t px-4 py-3 backdrop-blur-md sm:px-6 lg:bottom-0">
+              {saveMonth.isError ? (
+                <p className="text-danger mb-2 text-[12px]">{errorMessage(saveMonth.error)}</p>
+              ) : invalid ? (
+                <p className="text-danger mb-2 text-[12px]">
+                  Use numbers only, like 12500 or 99.90.
+                </p>
+              ) : null}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <Segmented
+                  size="sm"
+                  className="w-full sm:w-auto [&>button]:flex-1"
+                  options={[
+                    { value: "month", label: `Only ${monthLabel(month, "long")}` },
+                    { value: "onward", label: "This and later months" },
+                  ]}
+                  value={scope}
+                  onChange={setScope}
+                />
+                <div className="grid grid-cols-2 gap-2 sm:flex">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-11 sm:h-9.5"
+                    onClick={stopEditing}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    className="h-11 sm:h-9.5"
+                    disabled={saveMonth.isPending || invalid}
+                  >
+                    {saveMonth.isPending ? <Loader2 className="animate-spin" /> : <Check />}
+                    {dirty
+                      ? `Save ${changed.length === 1 ? "1 change" : `${changed.length} changes`}`
+                      : "Done"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </form>
       )}
-      {cell.isError ? (
-        <p className="text-danger px-6 pb-4 text-[12px]">{errorMessage(cell.error)}</p>
-      ) : null}
     </Card>
   );
 }
@@ -563,17 +887,19 @@ function UpcomingMonth({
   data,
   info,
   onPeek,
+  onFill,
 }: {
   data: BudgetPayload;
   info: BudgetPayload["months"][number];
   onPeek: () => void;
+  onFill: () => void;
 }) {
   const count = data.categories.filter((c) => parseNumber(c.values[info.month]) > 0).length;
   const [y, m, d] = info.starts_on.split("-").map(Number) as [number, number, number];
   const [ty, tm, td] = data.today.split("-").map(Number) as [number, number, number];
   const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86_400_000);
   return (
-    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+    <div className="flex flex-col items-center gap-3 px-5 py-10 text-center sm:px-6 sm:py-14">
       <span className="bg-accent-soft text-accent flex size-11 items-center justify-center rounded-2xl">
         <Banknote className="size-5" />
       </span>
@@ -591,9 +917,14 @@ function UpcomingMonth({
         <Money value={info.income} decimals={0} className="text-foreground font-medium" /> is split
         into your {count} categories automatically. Until then nothing here counts.
       </p>
-      <Button size="sm" variant="ghost" onClick={onPeek}>
-        Peek at the plan
-      </Button>
+      <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+        <Button className="h-11 sm:h-9.5" onClick={onFill}>
+          <Pencil /> Fill in this month
+        </Button>
+        <Button variant="ghost" className="h-11 sm:h-9.5" onClick={onPeek}>
+          See the plan
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1349,8 +1680,8 @@ export function CategoryDialog({
             </div>
           ) : null}
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="col-span-2 sm:col-span-1">
               <Label htmlFor="c-amount">Per month</Label>
               <Input
                 id="c-amount"
@@ -1743,8 +2074,8 @@ export function GoalDialog({
               required
             />
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="col-span-2 sm:col-span-1">
               <Label htmlFor="g-target">Target</Label>
               <Input
                 id="g-target"
