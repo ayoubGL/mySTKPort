@@ -898,6 +898,10 @@ function UpcomingMonth({
   const [y, m, d] = info.starts_on.split("-").map(Number) as [number, number, number];
   const [ty, tm, td] = data.today.split("-").map(Number) as [number, number, number];
   const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86_400_000);
+  const pay = useBudgetMutation(budgetApi.setPayday);
+  const currentIdx = data.months.findIndex((x) => x.month === data.current_month);
+  // Salary came early: only the month right after this one can start today.
+  const isNext = data.months[currentIdx + 1]?.month === info.month;
   return (
     <div className="flex flex-col items-center gap-3 px-5 py-10 text-center sm:px-6 sm:py-14">
       <span className="bg-accent-soft text-accent flex size-11 items-center justify-center rounded-2xl">
@@ -918,13 +922,35 @@ function UpcomingMonth({
         into your {count} categories automatically. Until then nothing here counts.
       </p>
       <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-        <Button className="h-11 sm:h-9.5" onClick={onFill}>
+        {isNext && days > 0 ? (
+          <Button
+            className="h-11 sm:h-9.5"
+            disabled={pay.isPending}
+            onClick={() => pay.mutate({ month: info.month, date: data.today })}
+          >
+            {pay.isPending ? <Loader2 className="animate-spin" /> : <Banknote />}
+            Salary arrived today
+          </Button>
+        ) : null}
+        <Button
+          variant={isNext && days > 0 ? "secondary" : "primary"}
+          className="h-11 sm:h-9.5"
+          onClick={onFill}
+        >
           <Pencil /> Fill in this month
         </Button>
         <Button variant="ghost" className="h-11 sm:h-9.5" onClick={onPeek}>
           See the plan
         </Button>
       </div>
+      {pay.isError ? (
+        <p className="text-danger text-[12px]">{errorMessage(pay.error)}</p>
+      ) : isNext && days > 0 ? (
+        <p className="text-muted-2 max-w-sm text-[11px] leading-relaxed">
+          Got paid early? &ldquo;Salary arrived today&rdquo; starts {monthLabel(info.month, "long")}{" "}
+          now, so it counts toward your pots and wealth.
+        </p>
+      ) : null}
     </div>
   );
 }
