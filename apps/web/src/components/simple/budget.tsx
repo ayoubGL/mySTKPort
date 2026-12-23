@@ -28,6 +28,7 @@ import { DayCalendar, MonthPicker, Popover, formatIsoDate } from "@/components/u
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api";
 import {
   budgetApi,
@@ -384,7 +385,19 @@ export function MonthView({
   setMonth: (m: string) => void;
   onEditCategory: (c: BudgetCategory | null) => void;
 }) {
-  const saveMonth = useBudgetMutation(budgetApi.setMonth);
+  // Saving can also start the month today when the salary came early.
+  const saveMonth = useBudgetMutation(
+    async ({
+      startOn,
+      ...payload
+    }: Parameters<typeof budgetApi.setMonth>[0] & { startOn: string | null }) => {
+      let out: BudgetPayload | null = null;
+      if (startOn) out = await budgetApi.setPayday({ month: payload.month, date: startOn });
+      if (payload.cells.length || !out) out = await budgetApi.setMonth(payload);
+      return out;
+    },
+  );
+  const [startToday, setStartToday] = useState(true);
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
   const [peeked, setPeeked] = useState<string[]>([]);
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
@@ -450,6 +463,10 @@ export function MonthView({
 
   if (!info) return null;
   const upcoming = !info.is_past && !info.is_current;
+  const currentIdx = data.months.findIndex((m) => m.month === data.current_month);
+  // Only the month right after the current one can start early.
+  const canStartToday = upcoming && currentIdx >= 0 && idx === currentIdx + 1;
+  const startNow = canStartToday && startToday;
   const editing = draft !== null;
   const hideUntilPayday = upcoming && !editing && !peeked.includes(month);
 
@@ -458,6 +475,7 @@ export function MonthView({
     for (const c of rows) next[c.id] = String(parseNumber(c.values[month]) || "");
     focusOnOpen.current = focusId ?? null;
     setScope("month");
+    setStartToday(true);
     saveMonth.reset();
     setDraft(next);
   };
@@ -478,7 +496,7 @@ export function MonthView({
   };
   const submit = () => {
     if (invalid) return;
-    if (!dirty) {
+    if (!dirty && !startNow) {
       // Nothing changed: keep the plan as it is and show it, not the payday screen.
       if (upcoming) peek();
       setDraft(null);
@@ -489,6 +507,7 @@ export function MonthView({
       {
         month,
         scope,
+        startOn: startNow ? data.today : null,
         cells: changed.map(([category_id, amount]) => ({
           category_id,
           amount: cleanAmount(amount) || "0",
@@ -496,7 +515,7 @@ export function MonthView({
       },
       {
         onSuccess: () => {
-          if (upcoming) peek();
+          if (upcoming && !startNow) peek();
           setDraft(null);
           setSavedAt(month);
         },
@@ -812,6 +831,28 @@ export function MonthView({
                   Use numbers only, like 12500 or 99.90.
                 </p>
               ) : null}
+              {canStartToday ? (
+                <div className="bg-accent-soft/60 mb-3 flex items-center gap-3 rounded-xl px-3 py-2.5">
+                  <Switch
+                    checked={startToday}
+                    onCheckedChange={setStartToday}
+                    label={`Salary is in: start ${monthLabel(month, "long")} today`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setStartToday((v) => !v)}
+                    className="text-foreground-soft min-w-0 text-left text-[12.5px] leading-snug"
+                  >
+                    <span className="text-foreground font-semibold">Salary is in</span>, start{" "}
+                    {monthLabel(month, "long")} today so it counts now
+                    {startToday ? null : (
+                      <span className="text-muted-2 block text-[11px]">
+                        Off: it stays a plan until {formatIsoDate(info.starts_on, true)}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              ) : null}
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <Segmented
                   size="sm"
@@ -838,9 +879,13 @@ export function MonthView({
                     disabled={saveMonth.isPending || invalid}
                   >
                     {saveMonth.isPending ? <Loader2 className="animate-spin" /> : <Check />}
-                    {dirty
-                      ? `Save ${changed.length === 1 ? "1 change" : `${changed.length} changes`}`
-                      : "Save"}
+                    {startNow
+                      ? dirty
+                        ? "Save & start"
+                        : "Start today"
+                      : dirty
+                        ? `Save ${changed.length === 1 ? "1 change" : `${changed.length} changes`}`
+                        : "Save"}
                   </Button>
                 </div>
               </div>
@@ -1404,12 +1449,12 @@ function SavingsSection({
   return (
     <section className="border-border mt-5 border-t pt-4">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="text-muted flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase">
+        <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
+          <span className="text-muted flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.1em] whitespace-nowrap uppercase">
             {icon}
             {title}
           </span>
-          <span className="text-muted-2 truncate text-[11px]">{hint}</span>
+          <span className="text-muted-2 text-[11px] sm:truncate">{hint}</span>
         </div>
         {onAdd ? (
           <button
@@ -2178,16 +2223,31 @@ const goalStatusMeta: Record<BudgetGoal["status"], { label: string; cls: string 
   missed: { label: "Date passed", cls: "bg-danger-soft text-danger" },
 };
 
+/** "Dec 2026": short enough for a phone line, still clear about the year. */
+function monthYear(key: string) {
+  const [y, m] = key.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric" }).format(
+    new Date(y ?? 2000, (m ?? 1) - 1, 1, 12),
+  );
+}
+
 function describeLink(link: BudgetGoal["categories"][number], currentMonth: string) {
   const monthly = parseNumber(link.amount);
   if (link.start && link.end && link.start === link.end) {
-    return `${formatNOK(link.in_so_far || link.amount, { decimals: 0 })} in ${monthLabel(link.start, "long")}`;
+    return `${formatNOK(link.in_so_far || link.amount, { decimals: 0 })} in ${monthYear(link.start)}`;
   }
   if (monthly > 0) {
-    const from =
-      link.start && link.start > currentMonth ? ` from ${monthLabel(link.start, "long")}` : "";
-    const until = link.end ? ` until ${monthLabel(link.end, "long")}` : "";
-    return `+${formatNOK(monthly, { decimals: 0 })} a month${from}${until}`;
+    const from = link.start && link.start > currentMonth ? monthYear(link.start) : null;
+    const until = link.end ? monthYear(link.end) : null;
+    const when =
+      from && until
+        ? ` · ${from} – ${until}`
+        : from
+          ? ` · from ${from}`
+          : until
+            ? ` · until ${until}`
+            : "";
+    return `+${formatNOK(monthly, { decimals: 0 })}/mo${when}`;
   }
   return parseNumber(link.in_so_far) > 0
     ? `${formatNOK(link.in_so_far, { decimals: 0 })} put in, finished`
@@ -2354,7 +2414,7 @@ function GoalItem({
                     <span className="bg-chart-1 mt-1.5 size-1.5 shrink-0 rounded-full" />
                     <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-3">
                       <span className="text-foreground block truncate text-[12.5px]">
-                        {link.name}
+                        {link.name || "Monthly saving"}
                       </span>
                       <span className="text-muted mt-0.5 block text-[11.5px] leading-snug tabular-nums sm:mt-0 sm:ml-auto sm:text-right">
                         {describeLink(link, currentMonth)}
