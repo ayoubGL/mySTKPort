@@ -432,10 +432,14 @@ export function MonthView({
   }, [dirty]);
 
   useEffect(() => {
-    if (!draft || !focusOnOpen.current) return;
-    const el = document.getElementById(`amt-${focusOnOpen.current}`);
+    if (!draft) return;
+    const target = focusOnOpen.current;
     focusOnOpen.current = null;
-    el?.focus();
+    if (target) document.getElementById(`amt-${target}`)?.focus();
+    else
+      document
+        .getElementById("budget-month")
+        ?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [draft]);
 
   useEffect(() => {
@@ -473,8 +477,12 @@ export function MonthView({
     setPeeked((p) => [...p, month]);
   };
   const submit = () => {
-    if (!dirty || invalid) {
-      if (!dirty) setDraft(null);
+    if (invalid) return;
+    if (!dirty) {
+      // Nothing changed: keep the plan as it is and show it, not the payday screen.
+      if (upcoming) peek();
+      setDraft(null);
+      setSavedAt(month);
       return;
     }
     saveMonth.mutate(
@@ -524,7 +532,7 @@ export function MonthView({
   const leftover = income - allocated;
 
   return (
-    <Card className="overflow-visible p-0">
+    <Card id="budget-month" className="scroll-mt-20 overflow-visible p-0">
       <div className="border-border flex flex-col gap-3 border-b px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-4">
         <div className="flex items-center justify-between gap-1 sm:justify-start">
           <Button
@@ -832,7 +840,7 @@ export function MonthView({
                     {saveMonth.isPending ? <Loader2 className="animate-spin" /> : <Check />}
                     {dirty
                       ? `Save ${changed.length === 1 ? "1 change" : `${changed.length} changes`}`
-                      : "Done"}
+                      : "Save"}
                   </Button>
                 </div>
               </div>
@@ -2341,14 +2349,18 @@ function GoalItem({
                   <button
                     type="button"
                     onClick={() => c && onEditCategory(c)}
-                    className="focus-ring hover:bg-surface group -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-lg px-1.5 py-1.5 text-left"
+                    className="focus-ring hover:bg-surface group -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-lg px-1.5 py-2 text-left"
                   >
-                    <span className="bg-chart-1 size-1.5 shrink-0 rounded-full" />
-                    <span className="text-foreground truncate text-[12.5px]">{link.name}</span>
-                    <span className="text-muted ml-auto shrink-0 text-[11.5px] tabular-nums">
-                      {describeLink(link, currentMonth)}
+                    <span className="bg-chart-1 mt-1.5 size-1.5 shrink-0 rounded-full" />
+                    <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-3">
+                      <span className="text-foreground block truncate text-[12.5px]">
+                        {link.name}
+                      </span>
+                      <span className="text-muted mt-0.5 block text-[11.5px] leading-snug tabular-nums sm:mt-0 sm:ml-auto sm:text-right">
+                        {describeLink(link, currentMonth)}
+                      </span>
                     </span>
-                    <Pencil className="text-muted-2 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                    <Pencil className="text-muted-2 mt-0.5 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
                   </button>
                 </li>
               );
